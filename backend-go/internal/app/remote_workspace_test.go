@@ -54,6 +54,10 @@ func startRemoteWorkspacesWith(t *testing.T, tokens string, loop *remoteLoop) *r
 		w.mu.Lock()
 		w.runs++
 		w.mu.Unlock()
+		if loop != nil && loop.provider != nil {
+			loop.provider(rw, r, raw)
+			return
+		}
 		item := `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}`
 		if loop != nil {
 			item = loop.answer(raw, item)

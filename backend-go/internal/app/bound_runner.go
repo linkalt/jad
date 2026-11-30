@@ -281,6 +281,9 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	// reaches that work too, once the run starts nothing more (liveRunStops).
 	lineageKey = native.NewRunLineageKey("session_run")
 	stop := r.resolver.runStops.begin(r.reference, r.config.Profile, lineageKey)
+	if r.delegation != nil && r.delegation.begun != nil {
+		r.delegation.begun(stop)
+	}
 	runCtx, sweepChildren := native.WithChildGroups(context.WithValue(r.withLineage(ctx, lineageKey), callerMessagesPathKey{}, r.config.MessagesPath))
 	defer sweepChildren()
 	defer r.resolver.endRunStop(ctx, stop)

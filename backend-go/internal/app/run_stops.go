@@ -65,6 +65,17 @@ func (s *liveRunStops) note(match func(owner string) bool, reason string) {
 	}
 }
 
+// noteRun gives reason to run alone, while it is still going and has none yet: the stop of one
+// run (a remote API stop of the run it started, remoteMessageRun.Stop), which names no owner and so
+// reaches no other run of the same profile.
+func (s *liveRunStops) noteRun(run *liveRunStop, reason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, going := s.runs[run]; going && run.reason == "" {
+		run.reason = reason
+	}
+}
+
 // end forgets run and returns the reason noted on it, if any. Under the same lock as note, so a
 // fan-out either noted the run before this or comes after it.
 func (s *liveRunStops) end(run *liveRunStop) string {

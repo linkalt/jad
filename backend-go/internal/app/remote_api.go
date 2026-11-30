@@ -254,7 +254,8 @@ func (b remoteBackend) SendMessage(ctx context.Context, request remoteapi.Messag
 	if err := b.checkPolicy(resolved); err != nil {
 		return nil, err
 	}
-	run := &remoteMessageRun{done: make(chan struct{})}
+	run := &remoteMessageRun{done: make(chan struct{}), stops: &b.resolver.runStops}
+	confine := targetRunner(nil, request.Caller, request.Message, run.setWorktree, nil, nil, nil)
 	handle, err := b.resolver.StartRun(ctx, RunSpec{Kind: RunPersistent, Profile: httpapi.ProfileRunRequest{
 		Reference: resolved.Reference,
 		Profile:   resolved.Profile,
@@ -273,7 +274,15 @@ func (b remoteBackend) SendMessage(ctx context.Context, request remoteapi.Messag
 		// work is. The caller's sandbox is on its own server and does not narrow this one.
 		// Nor does its tools.deny (U3): no deny crosses the remote hop, so the run has the
 		// target's own tools only. Nor do its model keys (T-009): the run hides its own models'.
-		Confine: targetRunner(nil, request.Caller, request.Message, run.setWorktree, nil, nil, nil),
+		// The run hands its liveRunStops entry to run.begun, so that a stop of it through the
+		// remote API reaches what it started (remoteMessageRun.Stop).
+		Confine: func(runner httpapi.RunSession) (httpapi.RunSession, error) {
+			confined, err := confine(runner)
+			if bound, ok := confined.(boundRunner); ok && bound.delegation != nil {
+				bound.delegation.begun = run.begun
+			}
+			return confined, err
+		},
 	}})
 	if errors.Is(err, httpapi.ErrSessionBusy) {
 		return nil, remoteapi.ErrBusy
@@ -294,9 +303,14 @@ type remoteMessageRun struct {
 	started  *httpapi.ProfileRun
 	lastText atomic.Value
 	done     chan struct{}
+	// stops are the resolver's live persistent runs, where Stop notes its reason on the run's entry.
+	stops *liveRunStops
 
-	mu       sync.Mutex
-	reason   string
+	mu     sync.Mutex
+	reason string
+	// runStop is the run's entry in stops (begun); nil until the run has one, and for a run whose
+	// runner is not resolved from settings (a test's).
+	runStop  *liveRunStop
 	timed    bool
 	finished bool
 	timer    *time.Timer
@@ -331,13 +345,36 @@ func (r *remoteMessageRun) Result() remoteapi.RunResult {
 	return r.result
 }
 
+// Stop is a stop of the run through the remote API (remote_stop, server_shutdown). The reason
+// goes on the run's liveRunStops entry before the run is cancelled, so once its runner returns the
+// work it started (its handles and sub-agent runs, here and through their own remote stops on the
+// next server) is stopped too (endRunStop). A timeout (expire) and a normal end note nothing and
+// leave that work going.
 func (r *remoteMessageRun) Stop(reason string) {
 	r.mu.Lock()
 	if r.reason == "" {
 		r.reason = reason
 	}
+	noted, runStop, started := r.reason, r.runStop, r.started
 	r.mu.Unlock()
-	r.started.Stop()
+	if noted != "" && runStop != nil {
+		r.stops.noteRun(runStop, noted)
+	}
+	if started != nil {
+		started.Stop()
+	}
+}
+
+// begun is the run's delegation hook (profileDelegation.begun): it keeps the run's liveRunStops
+// entry, and notes on it the reason of a stop that came before it (Stop found no entry then).
+func (r *remoteMessageRun) begun(runStop *liveRunStop) {
+	r.mu.Lock()
+	r.runStop = runStop
+	noted := r.reason
+	r.mu.Unlock()
+	if noted != "" {
+		r.stops.noteRun(runStop, noted)
+	}
 }
 
 // arm starts the run's timeout. It runs after StartProfileRun returns, so a run that ends first

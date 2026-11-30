@@ -35,6 +35,13 @@ type remoteLoop struct {
 	workspaceB string
 	// global is extra text for global.json (a leading comma included).
 	global string
+	// provider, when set, answers every request to the provider in place of answer: a test's own
+	// script, which may hold a request until it is cancelled.
+	provider func(w http.ResponseWriter, r *http.Request, raw []byte)
+	// toolset is the JSON of the profiles' toolset; empty is profile_message alone. A toolset with
+	// a subagent section needs subagent set, which adds that tool's definition.
+	toolset  string
+	subagent bool
 }
 
 const (
@@ -102,8 +109,12 @@ func (l *remoteLoop) prepare(t *testing.T, put func(path, text string), global, 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = listener.Close() })
-	definitions := make([]string, 0, 2)
-	for _, name := range []string{"profile_message", "async"} {
+	names := []string{"profile_message", "async"}
+	if l.subagent {
+		names = append(names, "subagent")
+	}
+	definitions := make([]string, 0, len(names))
+	for _, name := range names {
 		definition, err := filepath.Abs(filepath.Join("..", "..", "..", "sample", "tools", "native", name+".json"))
 		if err != nil {
 			t.Fatal(err)
@@ -112,7 +123,11 @@ func (l *remoteLoop) prepare(t *testing.T, put func(path, text string), global, 
 	}
 	libraries, _ := json.Marshal(definitions)
 	put(filepath.Join(global, "global.json"), `{"workspaces":[{"id":"a","path":"`+a+`"},{"id":"b","path":"`+b+`"}],"libraries":{"tool_definition_paths":`+string(libraries)+`}`+l.global+`}`)
-	put(filepath.Join(global, "tools", "coding", "loop.json"), `{"native":{"profile_message":{}},"mcp":{}}`)
+	toolset := l.toolset
+	if toolset == "" {
+		toolset = `{"native":{"profile_message":{}},"mcp":{}}`
+	}
+	put(filepath.Join(global, "tools", "coding", "loop.json"), toolset)
 	for _, binding := range []string{"a", "b"} {
 		put(filepath.Join(global, "remotes", "self-"+binding+".json"), `{"kind":"remote","remote":{"url":"http://`+listener.Addr().String()+`","workspace":"`+binding+`","timeout_ms":5000,"poll_ms":100,"lost_after_ms":3000,"retries":1`+l.bindingAccess+`}}`)
 	}

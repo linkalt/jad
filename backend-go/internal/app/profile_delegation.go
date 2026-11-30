@@ -45,6 +45,10 @@ type profileDelegation struct {
 	// (holdMCPScope), with a key of the run's own added for an isolated run; empty when the run's
 	// servers start as the profile's own do.
 	mcpScope string
+	// begun, when set, gets the run's entry in the resolver's liveRunStops once the run has one,
+	// before any call of it starts work: the remote API's message run notes the reason of a stop
+	// on that entry alone (remoteMessageRun.begun), so the stop reaches what the run started.
+	begun func(*liveRunStop)
 }
 
 // targetRunner is the Confine hook of a profile_message run: the target's runner narrowed
