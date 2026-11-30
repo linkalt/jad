@@ -207,23 +207,15 @@ func run() error {
 		logger.Warn("remote API answers on a non-loopback TCP address in clear text (server.remote_api.allow_insecure_tcp): the bearer token is readable by anyone on the path, so a VPN or tunnel must protect it",
 			slog.String("address", listener.Addr().String()))
 	}
-	handlers := service.HandlersFor(config)
-	server := config.NewHTTPServer(handlers.Main)
-	serveErrors := make(chan error, 2)
-	go func() { serveErrors <- server.Serve(listener) }()
-	var socketServer *http.Server
-	servers := 1
-	if handlers.Socket != nil {
-		socketListener, err := app.ListenUnix(config.RemoteAPI.ListenUnix, os.FileMode(config.RemoteAPI.ListenUnixMode))
-		if err != nil {
-			server.Close()
-			return err
-		}
-		socketServer = config.NewHTTPServer(handlers.Socket)
-		go func() { serveErrors <- socketServer.Serve(socketListener) }()
-		servers++
-		logger.Info("Go agent remote API listening", slog.String("socket", config.RemoteAPI.ListenUnix))
+	// The service serves listen_unix itself from here on (it opens the socket now), so a reload
+	// of global.json can turn server.remote_api on or off and move it between the listeners.
+	if err := service.AttachRemoteListeners(listener.Addr(), config.NewHTTPServer); err != nil {
+		listener.Close()
+		return err
 	}
+	server := config.NewHTTPServer(service.HandlersFor(config).Main)
+	serveErrors := make(chan error, 1)
+	go func() { serveErrors <- server.Serve(listener) }()
 	// Which listener serves /api/remote/v1: the socket alone when listen_unix is set, else the
 	// plain TCP listener. No token or path of the token file is logged.
 	remoteSocket := ""
@@ -254,18 +246,13 @@ func run() error {
 	case <-shutdownSignal.Done():
 	}
 
+	// Close also shuts the remote API's socket server down.
 	service.Close()
-	if socketServer != nil {
-		_, _ = config.ShutdownHTTPServer(socketServer, logger)
-		_ = os.Remove(config.RemoteAPI.ListenUnix)
-	}
 	if _, err := config.ShutdownHTTPServer(server, logger); err != nil {
 		return fmt.Errorf("shut down HTTP server: %w", err)
 	}
-	for range servers {
-		if err := <-serveErrors; !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("serve HTTP requests during shutdown: %w", err)
-		}
+	if err := <-serveErrors; !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve HTTP requests during shutdown: %w", err)
 	}
 	return nil
 }

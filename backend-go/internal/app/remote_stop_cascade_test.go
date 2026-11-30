@@ -27,7 +27,7 @@ import (
 func sendRemoteLate(t *testing.T, l *lateRuns, during func(run *remoteMessageRun, ctx context.Context)) *remoteMessageRun {
 	t.Helper()
 	openToRemotes(t, l.f.service.resolver.currentRoots())
-	backend := remoteBackend{resolver: l.f.service.resolver, runTimeout: time.Minute, runs: newRemoteRunIndex()}
+	backend := newRemoteBackend(l.f.service.resolver, time.Minute, newRemoteRunIndex())
 	started := make(chan *remoteMessageRun, 1)
 	l.during = func(ctx context.Context) {
 		select {

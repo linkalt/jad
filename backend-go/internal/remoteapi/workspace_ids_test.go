@@ -14,7 +14,7 @@ func TestWorkspaceIDsCallbackReachesAWorkspaceAddedWhileTheServerRuns(t *testing
 	var mu sync.Mutex
 	served := []string{"a"}
 	f, backend := scopeFixture(t, "c")
-	f.server.opts.WorkspaceIDs = func() []string {
+	f.server.options().WorkspaceIDs = func() []string {
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Clone(served)

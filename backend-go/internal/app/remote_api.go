@@ -23,8 +23,10 @@ import (
 // the target profile (same locks, registry entry and stop route as a user's message); a
 // sub-agent is a call of the profile's own subagent tool.
 type remoteBackend struct {
-	resolver   *Resolver
-	runTimeout time.Duration
+	resolver *Resolver
+	// runTimeout bounds a message run it starts, in nanoseconds; SetRunTimeout changes it for
+	// the runs started from then on (a live server.remote_api reload), a running one keeps its own.
+	runTimeout *atomic.Int64
 	// runs maps the remote run ids of the sub-agent runs this backend started ("rr_…") to the
 	// local runs ("sub_…"). It lives in memory with the backend, so a restarted server does not
 	// know the runs of the one before (see DECISIONS.md, remote resume).
@@ -144,11 +146,22 @@ func (i *remoteRunIndex) lookup(remoteID, session string) (remoteRunRef, bool) {
 	return ref, ok && ref.session == session
 }
 
-// RemoteBackend returns the backend for the remote API of this resolver.
-func (r *Resolver) RemoteBackend(runTimeout time.Duration) remoteapi.Backend {
+// remoteAPIBackend returns the backend for the remote API of this resolver, with a new index of
+// its remote runs; it is called each time the remote API is turned on.
+func (r *Resolver) remoteAPIBackend(runTimeout time.Duration) remoteBackend {
 	r.remoteRuns = newRemoteRunIndex()
-	return remoteBackend{resolver: r, runTimeout: runTimeout, runs: r.remoteRuns}
+	return newRemoteBackend(r, runTimeout, r.remoteRuns)
 }
+
+// newRemoteBackend is the backend of resolver with the run timeout and the index of its remote runs.
+func newRemoteBackend(resolver *Resolver, runTimeout time.Duration, runs *remoteRunIndex) remoteBackend {
+	backend := remoteBackend{resolver: resolver, runTimeout: new(atomic.Int64), runs: runs}
+	backend.SetRunTimeout(runTimeout)
+	return backend
+}
+
+// SetRunTimeout sets the bound of the message runs started from now on.
+func (b remoteBackend) SetRunTimeout(timeout time.Duration) { b.runTimeout.Store(int64(timeout)) }
 
 // location is the session a remote request names, in any workspace of this server: a token is not
 // a session, so the workspace boundary of a session's tools (sessionfs.ResolveFrom, design Q6)
@@ -290,7 +303,7 @@ func (b remoteBackend) SendMessage(ctx context.Context, request remoteapi.Messag
 	if err != nil {
 		return nil, err
 	}
-	timeout := b.runTimeout
+	timeout := time.Duration(b.runTimeout.Load())
 	if timeout <= 0 {
 		timeout = time.Hour
 	}

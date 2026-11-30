@@ -97,8 +97,9 @@ func (s *Server) qualifyPath(token Token, path string) (string, bool) {
 // workspaces are the ids of the workspaces the server serves now (Options.WorkspaceIDs), else
 // the ones it was given.
 func (s *Server) workspaces() []string {
-	if s.opts.WorkspaceIDs != nil {
-		return s.opts.WorkspaceIDs()
+	opts := s.options()
+	if opts.WorkspaceIDs != nil {
+		return opts.WorkspaceIDs()
 	}
-	return s.opts.Workspaces
+	return opts.Workspaces
 }

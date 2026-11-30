@@ -7,7 +7,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"jad/backend-go/internal/sessionfs"
 )
 
 // RemoteHandlers are the handlers for the listeners of one server. Main serves the UI routes
@@ -22,23 +23,35 @@ type RemoteHandlers struct {
 // unix socket when listen_unix is set, which never exposes them on the network, and the plain
 // TCP listener otherwise. That listener carries the bearer token of every remote in clear text,
 // so it must sit behind a VPN or a loopback address (see LoadConfig).
+//
+// Once AttachRemoteListeners was called the service serves the socket itself, and Main follows
+// every reload of server.remote_api. Before that, a config with listen_unix gives the socket
+// handler to the caller to serve, and Main never serves the remote routes; without listen_unix,
+// Main serves them while the remote API is on and has no socket.
 func (s *Service) HandlersFor(config Config) RemoteHandlers {
-	handlers := RemoteHandlers{Main: s.Handler}
-	if s.Remote == nil {
-		return handlers
-	}
-	if config.RemoteAPI.ListenUnix != "" {
-		handlers.Socket = s.Remote
-		return handlers
-	}
-	handlers.Main = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/remote/") || r.URL.Path == "/api/remote" {
-			s.Remote.ServeHTTP(w, r)
-			return
+	if config.RemoteAPI.ListenUnix != "" && !s.remote.isAttached() {
+		handlers := RemoteHandlers{Main: s.Handler}
+		if s.remote.enabled() {
+			handlers.Socket = s.Remote
 		}
-		s.Handler.ServeHTTP(w, r)
-	})
-	return handlers
+		return handlers
+	}
+	return RemoteHandlers{Main: s.main}
+}
+
+// AttachRemoteListeners hands the service the address its main TCP listener is bound to and the
+// builder of the process's HTTP servers, so a reload of global.json can move server.remote_api
+// between that listener and a unix socket (ReconfigureRemoteAPI). The socket of the settings in
+// force is opened and served now, an error when it cannot be; Close stops it. Call it once,
+// before HandlersFor builds the main listener's handler.
+func (s *Service) AttachRemoteListeners(bound net.Addr, newServer func(http.Handler) *http.Server) error {
+	return s.remote.attach(bound, newServer)
+}
+
+// ReconfigureRemoteAPI serves next as server.remote_api without a restart; see
+// remoteRuntime.reconfigure. When it returns an error, the remote API in force is unchanged.
+func (s *Service) ReconfigureRemoteAPI(next sessionfs.RemoteAPISettings) error {
+	return s.remote.reconfigure(next)
 }
 
 // ListenUnix opens the socket with the configured mode. A stale socket file is replaced; any

@@ -73,7 +73,7 @@ func TestRemoteMessageRunNeverAsksForWaitControls(t *testing.T) {
 	registry := &recordingProfileRuns{err: httpapi.ErrSessionBusy}
 	f.service.resolver.SetProfileRuns(registry)
 	openToRemotes(t, f.service.resolver.currentRoots())
-	backend := remoteBackend{resolver: f.service.resolver, runTimeout: time.Minute, runs: newRemoteRunIndex()}
+	backend := newRemoteBackend(f.service.resolver, time.Minute, newRemoteRunIndex())
 	_, err := backend.SendMessage(context.Background(), remoteapi.MessageRequest{Session: "demo", Profile: "review/reviewer", Message: "hi", Caller: "remote:peer"})
 	if !errors.Is(err, remoteapi.ErrBusy) {
 		t.Fatalf("SendMessage err = %v, want the registry's busy answer", err)

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -10,7 +9,6 @@ import (
 	"jad/backend-go/internal/contentlibrary"
 	"jad/backend-go/internal/headless"
 	"jad/backend-go/internal/httpapi"
-	"jad/backend-go/internal/remoteapi"
 	"jad/backend-go/internal/tools"
 	"jad/backend-go/internal/triggers"
 )
@@ -19,11 +17,15 @@ import (
 // instance.
 type Service struct {
 	Handler http.Handler
-	// Remote serves /api/remote/v1; nil unless server.remote_api is enabled. It answers on the
-	// unix socket when listen_unix is set, else on the main listener, which is plain http.
+	// Remote serves /api/remote/v1 with the server.remote_api in force, which a reload of
+	// global.json may change; it answers not found while the remote API is off. HandlersFor
+	// puts it on its one listener.
 	Remote http.Handler
-	remote *remoteapi.Server
-	api    *httpapi.Handler
+	remote *remoteRuntime
+	// main is the main listener's handler once the service serves listen_unix itself, or when no
+	// socket is configured: the remote routes while the remote API is on TCP, else Handler.
+	main http.Handler
+	api  *httpapi.Handler
 	// triggers runs server.triggers; nil when they are off.
 	triggers *triggers.Manager
 	resolver *Resolver
@@ -69,43 +71,17 @@ func newServiceWithBudget(config Config, budget *tools.LeafBudget) (*Service, er
 	resolver.SetRunStatus(api.RunStatus)
 	resolver.SetHasActiveRuns(api.HasActiveRuns)
 	service := &Service{Handler: api, api: api, resolver: resolver}
-	if config.RemoteAPI.Enabled {
-		// The token table names a workspace in every row, and the server limits each request to
-		// its row's workspace (docs/design_workspace_layout.md §30.5): the ones served now when
-		// the resolver can load the layout again, else the ones it started with.
-		workspaces := make([]string, 0, len(config.Roots))
-		for _, root := range config.Roots {
-			workspaces = append(workspaces, root.ID)
-		}
-		var workspaceIDs func() []string
-		if config.LoadOptions != nil {
-			workspaceIDs = resolver.WorkspaceIDs
-		}
-		table, err := remoteapi.NewTokenTable(config.RemoteAPI.TokensFile, config.HTTP.Logger, nil)
-		if err != nil {
-			service.Close()
-			return nil, fmt.Errorf("server.remote_api: %w", err)
-		}
-		server, err := remoteapi.NewServer(remoteapi.Options{
-			Tokens:          table,
-			Backend:         resolver.RemoteBackend(time.Duration(config.RemoteAPI.RunTimeoutMs) * time.Millisecond),
-			Logger:          config.HTTP.Logger,
-			MaxHops:         config.RemoteAPI.MaxHops,
-			MaxRuns:         config.RemoteAPI.MaxRuns,
-			MaxRunsPerToken: config.RemoteAPI.MaxRunsPerToken,
-			RunRetention:    time.Duration(config.RemoteAPI.RunRetentionMs) * time.Millisecond,
-			WaitMax:         time.Duration(config.RemoteAPI.WaitMaxMs) * time.Millisecond,
-			BodyMaxBytes:    config.RemoteAPI.BodyMaxBytes,
-			ResultMaxBytes:  int(config.RemoteAPI.ResultMaxBytes),
-			Workspaces:      workspaces,
-			WorkspaceIDs:    workspaceIDs,
-		})
-		if err != nil {
-			service.Close()
-			return nil, err
-		}
-		service.remote, service.Remote = server, server
+	remote, err := newRemoteRuntime(config, resolver)
+	if err != nil {
+		service.Close()
+		return nil, err
 	}
+	service.remote = remote
+	service.Remote = http.HandlerFunc(remote.serveRemote)
+	// Handler is read per request: the triggers below wrap it.
+	service.main = remote.serveTCP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { service.Handler.ServeHTTP(w, r) }))
+	// A reload of global.json applies server.remote_api too (ReconfigureRemoteAPI).
+	resolver.setRemoteAPIReload(remote.reconfigure)
 	if config.Triggers.Enabled {
 		// The trigger runs go to the API handler itself with the server's token, as "jad run"
 		// does in its own process; the webhook route sits in front of it.
@@ -183,7 +159,7 @@ func (s *Service) Close() {
 		s.triggers.Close()
 	}
 	if s.remote != nil {
-		s.remote.Close()
+		s.remote.close()
 	}
 	if s.api != nil {
 		s.api.Close()

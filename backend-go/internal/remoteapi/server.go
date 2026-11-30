@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -179,7 +180,7 @@ type SubagentListBackend interface {
 	ListSubagents(ctx context.Context, request SubagentListRequest) (string, error)
 }
 
-// Options configure a Server.
+// Options configure a Server; Reconfigure replaces them on a running one.
 type Options struct {
 	Tokens  *TokenTable
 	Backend Backend
@@ -205,7 +206,9 @@ type Options struct {
 
 // Server serves /api/remote/v1.
 type Server struct {
-	opts Options
+	// opts are the options in force: Reconfigure replaces them under mu, and a request reads
+	// them through options().
+	opts atomic.Pointer[Options]
 	mu   sync.Mutex
 	runs map[string]*runEntry
 	// requests maps token id + request id to the run it started, so a repeat is the same run.
@@ -230,6 +233,55 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.Tokens == nil || opts.Backend == nil {
 		return nil, errors.New("remote api needs a token table and a backend")
 	}
+	server := &Server{runs: map[string]*runEntry{}, requests: map[string]string{}}
+	opts = withDefaults(opts)
+	server.opts.Store(&opts)
+	return server, nil
+}
+
+// Reconfigure replaces the options of a running server: the token table and the limits apply
+// from the next request on, and the runs the server holds, live or finished, stay with their
+// ids. A nil Backend, Logger, Now, Random, Workspaces or WorkspaceIDs keeps the one in force;
+// a limit of zero or less is its default, as in NewServer. A lower MaxRuns or MaxRunsPerToken
+// stops no run: it refuses new ones until enough have ended. A closed server is refused.
+func (s *Server) Reconfigure(opts Options) error {
+	if opts.Tokens == nil {
+		return errors.New("remote api needs a token table")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return errors.New("remote api: the server is closed")
+	}
+	current := s.opts.Load()
+	if opts.Backend == nil {
+		opts.Backend = current.Backend
+	}
+	if opts.Logger == nil {
+		opts.Logger = current.Logger
+	}
+	if opts.Now == nil {
+		opts.Now = current.Now
+	}
+	if opts.Random == nil {
+		opts.Random = current.Random
+	}
+	if opts.Workspaces == nil {
+		opts.Workspaces = current.Workspaces
+	}
+	if opts.WorkspaceIDs == nil {
+		opts.WorkspaceIDs = current.WorkspaceIDs
+	}
+	opts = withDefaults(opts)
+	s.opts.Store(&opts)
+	return nil
+}
+
+// options are the options in force.
+func (s *Server) options() *Options { return s.opts.Load() }
+
+// withDefaults gives every unset option its default.
+func withDefaults(opts Options) Options {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
@@ -260,7 +312,7 @@ func NewServer(opts Options) (*Server, error) {
 	if opts.ResultMaxBytes <= 0 {
 		opts.ResultMaxBytes = DefaultResultMaxBytes
 	}
-	return &Server{opts: opts, runs: map[string]*runEntry{}, requests: map[string]string{}}, nil
+	return opts
 }
 
 // Close stops every live run and refuses new ones.
@@ -299,7 +351,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "not found")
 		return
 	}
-	token, err := s.opts.Tokens.Authenticate(r.Header.Get("Authorization"))
+	token, err := s.options().Tokens.Authenticate(r.Header.Get("Authorization"))
 	if errors.Is(err, errTableBroken) {
 		// The server cannot read its own token table, so the caller is not refused for its
 		// token and gets no challenge; a followed run retries a 503 instead of ending.
@@ -351,12 +403,12 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request, token Token) (int,
 		}
 		hops = parsed
 	}
-	limit := s.opts.MaxHops
+	limit := s.options().MaxHops
 	if token.MaxHops > 0 && token.MaxHops < limit {
 		limit = token.MaxHops
 	}
 	if hops > limit {
-		s.opts.Logger.Warn("remote api: hop limit", "token", token.ID, "hops", hops, "limit", limit)
+		s.options().Logger.Warn("remote api: hop limit", "token", token.ID, "hops", hops, "limit", limit)
 		writeError(w, http.StatusLoopDetected, "remote_hop_limit", "the request passed through too many JAD servers ("+strconv.Itoa(limit)+" allowed)")
 		return 0, false
 	}
@@ -364,7 +416,7 @@ func (s *Server) hops(w http.ResponseWriter, r *http.Request, token Token) (int,
 }
 
 func (s *Server) deny(w http.ResponseWriter, token Token, action, what string) {
-	s.opts.Logger.Warn("remote api: denied", "token", token.ID, "action", action, "target", what)
+	s.options().Logger.Warn("remote api: denied", "token", token.ID, "action", action, "target", what)
 	writeError(w, http.StatusForbidden, "forbidden", "this token may not do that")
 }
 
@@ -383,7 +435,7 @@ func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request, token To
 		writeError(w, http.StatusNotFound, "no_session", "that session does not exist on this server")
 		return
 	}
-	names, err := s.opts.Backend.Profiles(r.Context(), reference)
+	names, err := s.options().Backend.Profiles(r.Context(), reference)
 	if errors.Is(err, ErrAmbiguousSession) {
 		// The token is checked against profile names only after the list is read, so naming the
 		// ambiguity here would tell any token that a session id exists in two workspaces. The
@@ -410,7 +462,7 @@ func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request, token To
 	answer := map[string]any{"session": session, "profiles": visible}
 	// The status of a profile the token may see: only the visible names are asked about, and
 	// only the statuses of those are sent.
-	if backend, ok := s.opts.Backend.(ProfileStatusBackend); ok {
+	if backend, ok := s.options().Backend.(ProfileStatusBackend); ok {
 		statuses := map[string]string{}
 		for name, status := range backend.ProfileStatuses(r.Context(), reference, visible) {
 			if status != "" && slices.Contains(visible, name) {
@@ -470,7 +522,7 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, token Token
 		return
 	}
 	var body startBody
-	reader := http.MaxBytesReader(w, r.Body, s.opts.BodyMaxBytes)
+	reader := http.MaxBytesReader(w, r.Body, s.options().BodyMaxBytes)
 	decoder := json.NewDecoder(reader)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
@@ -524,9 +576,9 @@ func (s *Server) handleStart(w http.ResponseWriter, r *http.Request, token Token
 	entry, status := s.begin(r.Context(), token, key, kind, fingerprint, func(ctx context.Context, id string) (Run, error) {
 		caller := "remote:" + token.ID
 		if kind == "subagent" {
-			return s.opts.Backend.StartSubagent(ctx, SubagentRequest{Session: reference, Profile: target, Agent: body.Agent, Task: text, Resume: body.Resume, RunID: id, Caller: caller, Hops: hops, Tags: tags})
+			return s.options().Backend.StartSubagent(ctx, SubagentRequest{Session: reference, Profile: target, Agent: body.Agent, Task: text, Resume: body.Resume, RunID: id, Caller: caller, Hops: hops, Tags: tags})
 		}
-		return s.opts.Backend.SendMessage(ctx, MessageRequest{Session: reference, Profile: target, Message: text, Caller: caller, Hops: hops})
+		return s.options().Backend.SendMessage(ctx, MessageRequest{Session: reference, Profile: target, Message: text, Caller: caller, Hops: hops})
 	})
 	if entry == nil {
 		s.startFailure(w, token, status.err)
@@ -573,16 +625,16 @@ func (s *Server) begin(ctx context.Context, token Token, key, kind string, finge
 			live++
 		}
 	}
-	if live >= s.opts.MaxRunsPerToken || (len(s.runs) >= s.opts.MaxRuns && !s.evictFinishedLocked(token.ID)) {
+	if live >= s.options().MaxRunsPerToken || (len(s.runs) >= s.options().MaxRuns && !s.evictFinishedLocked(token.ID)) {
 		s.mu.Unlock()
 		return nil, beginStatus{err: &Refusal{Code: "too_many_runs", Message: "too many remote runs are going; wait for some to end"}}
 	}
 	random := make([]byte, 8)
-	if _, err := s.opts.Random(random); err != nil {
+	if _, err := s.options().Random(random); err != nil {
 		s.mu.Unlock()
 		return nil, beginStatus{err: &Refusal{Code: "unavailable", Message: "the server could not create a run ID; try again later"}}
 	}
-	entry := &runEntry{id: "rr_" + hex.EncodeToString(random), token: token.ID, requestKey: key, kind: kind, fingerprint: fingerprint, started: s.opts.Now(), ready: make(chan struct{})}
+	entry := &runEntry{id: "rr_" + hex.EncodeToString(random), token: token.ID, requestKey: key, kind: kind, fingerprint: fingerprint, started: s.options().Now(), ready: make(chan struct{})}
 	s.runs[entry.id] = entry
 	s.requests[key] = entry.id
 	s.mu.Unlock()
@@ -607,7 +659,7 @@ func (s *Server) begin(ctx context.Context, token Token, key, kind string, finge
 	go func() {
 		<-run.Done()
 		s.mu.Lock()
-		entry.ended = s.opts.Now()
+		entry.ended = s.options().Now()
 		s.mu.Unlock()
 	}()
 	return entry, beginStatus{http: http.StatusAccepted}
@@ -636,9 +688,9 @@ func (s *Server) evictFinishedLocked(tokenID string) bool {
 
 // sweepLocked forgets finished runs past their retention.
 func (s *Server) sweepLocked() {
-	now := s.opts.Now()
+	now := s.options().Now()
 	for id, entry := range s.runs {
-		if !entry.ended.IsZero() && now.Sub(entry.ended) > s.opts.RunRetention {
+		if !entry.ended.IsZero() && now.Sub(entry.ended) > s.options().RunRetention {
 			delete(s.runs, id)
 			delete(s.requests, entry.requestKey)
 		}
@@ -677,10 +729,10 @@ func (s *Server) backendError(w http.ResponseWriter, token Token, err error) {
 	case errors.Is(err, ErrUnknownTarget):
 		writeError(w, http.StatusNotFound, "unknown_target", "that profile or agent does not exist in the session")
 	case errors.Is(err, ErrForbidden):
-		s.opts.Logger.Warn("remote api: denied by policy", "token", token.ID)
+		s.options().Logger.Warn("remote api: denied by policy", "token", token.ID)
 		writeError(w, http.StatusForbidden, "forbidden", "this token may not do that")
 	default:
-		s.opts.Logger.Error("remote api: backend error", "token", token.ID, "error", err.Error())
+		s.options().Logger.Error("remote api: backend error", "token", token.ID, "error", err.Error())
 		writeError(w, http.StatusInternalServerError, "internal", "the server could not do that")
 	}
 }
@@ -719,7 +771,7 @@ func (s *Server) handleRun(w http.ResponseWriter, r *http.Request, token Token, 
 			writeError(w, http.StatusBadRequest, "bad_request", "wait_ms must be a non-negative integer")
 			return
 		}
-		limit := min(time.Duration(wait)*time.Millisecond, s.opts.WaitMax)
+		limit := min(time.Duration(wait)*time.Millisecond, s.options().WaitMax)
 		timer := time.NewTimer(limit)
 		select {
 		case <-entry.run.Done():
@@ -756,14 +808,14 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request, token Token,
 func (s *Server) textMax(w http.ResponseWriter, r *http.Request) (int, bool) {
 	value := r.URL.Query().Get("text_max_bytes")
 	if value == "" {
-		return s.opts.ResultMaxBytes, true
+		return s.options().ResultMaxBytes, true
 	}
 	limit, err := strconv.Atoi(value)
 	if err != nil || limit < 0 {
 		writeError(w, http.StatusBadRequest, "bad_request", "text_max_bytes must be a non-negative integer")
 		return 0, false
 	}
-	return min(limit, s.opts.ResultMaxBytes), true
+	return min(limit, s.options().ResultMaxBytes), true
 }
 
 // handleResult serves the whole text of an ended run, up to limit bytes from offset, as plain
@@ -780,7 +832,7 @@ func (s *Server) handleResult(w http.ResponseWriter, r *http.Request, token Toke
 		writeError(w, http.StatusNotFound, "no_run", "no such run")
 		return
 	}
-	offset, limit := 0, s.opts.ResultMaxBytes
+	offset, limit := 0, s.options().ResultMaxBytes
 	query := r.URL.Query()
 	for key, target := range map[string]*int{"offset": &offset, "limit": &limit} {
 		value := query.Get(key)
@@ -861,11 +913,11 @@ func (s *Server) view(entry *runEntry, textMax int) runView {
 		ended := entry.ended
 		s.mu.Unlock()
 		if ended.IsZero() {
-			ended = s.opts.Now()
+			ended = s.options().Now()
 		}
 		view.ElapsedMs = ended.Sub(entry.started).Milliseconds()
 	default:
-		view.ElapsedMs = s.opts.Now().Sub(entry.started).Milliseconds()
+		view.ElapsedMs = s.options().Now().Sub(entry.started).Milliseconds()
 	}
 	return view
 }
@@ -918,7 +970,7 @@ const transcriptValueMax = 2048
 // handleProfile answers a profile's info. Only session and profile are read; a profile the
 // token's globs do not reach answers like one that does not exist.
 func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request, token Token) {
-	backend, ok := s.opts.Backend.(ProfileBackend)
+	backend, ok := s.options().Backend.(ProfileBackend)
 	if !ok || !token.Allows(ActionProfile) {
 		s.deny(w, token, ActionProfile, "profile")
 		return
@@ -956,7 +1008,7 @@ func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request, token Tok
 // handleSubagentList answers the sub-agent list of a profile. Only session and profile are read;
 // a profile the token's globs do not reach is refused like a start on it.
 func (s *Server) handleSubagentList(w http.ResponseWriter, r *http.Request, token Token) {
-	backend, ok := s.opts.Backend.(SubagentListBackend)
+	backend, ok := s.options().Backend.(SubagentListBackend)
 	if !ok || !token.Allows(ActionSubagent) {
 		s.deny(w, token, ActionSubagent, "subagents")
 		return
@@ -996,7 +1048,7 @@ func (s *Server) handleSubagentList(w http.ResponseWriter, r *http.Request, toke
 }
 
 func (s *Server) handleTranscript(w http.ResponseWriter, r *http.Request, token Token, tool string) {
-	backend, ok := s.opts.Backend.(TranscriptBackend)
+	backend, ok := s.options().Backend.(TranscriptBackend)
 	if !ok || !token.Allows(ActionTranscripts) {
 		s.deny(w, token, ActionTranscripts, tool)
 		return

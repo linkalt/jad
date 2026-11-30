@@ -169,7 +169,7 @@ func TestARemoteStartedChildHidesItsFallbackModelsKey(t *testing.T) {
 		return ""
 	}
 	openToRemotes(t, f.service.resolver.currentRoots())
-	backend := remoteBackend{resolver: f.service.resolver, runTimeout: time.Minute, runs: newRemoteRunIndex()}
+	backend := newRemoteBackend(f.service.resolver, time.Minute, newRemoteRunIndex())
 	run, err := backend.StartSubagent(context.Background(), remoteapi.SubagentRequest{Session: "demo", Profile: "review/reviewer", Agent: "finder", Task: "remote-go", RunID: "rr_keys", Caller: "remote:peer"})
 	if err != nil {
 		t.Fatal(err)

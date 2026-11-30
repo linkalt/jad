@@ -92,8 +92,12 @@ type Resolver struct {
 	snapshot atomic.Pointer[workspaceSnapshot]
 	// reloadMu serialises the loads that replace snapshot and the writes of global.json that
 	// register a workspace. It is a leaf lock: nothing takes mu, settingsMu or the gate while
-	// holding it (it reads the run counters, an atomic and runStops.mu, which is a leaf).
+	// holding it (it reads the run counters, an atomic and runStops.mu, which is a leaf, and
+	// remoteAPIReload takes the remote runtime's mu and the remote API server's, leaves too).
 	reloadMu sync.Mutex
+	// remoteAPIReload applies the server.remote_api of a loaded layout before it is served
+	// (Service.ReconfigureRemoteAPI); nil serves the layout alone. Guarded by reloadMu.
+	remoteAPIReload func(sessionfs.RemoteAPISettings) error
 	// reloadOptions are the options to load the workspace layout again; nil keeps the roots
 	// NewResolver got. lastLayoutCheck is when the files were last checked for a change
 	// (unix nanoseconds); failedLayout is the files' state the last automatic load refused,

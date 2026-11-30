@@ -37,7 +37,8 @@ func TestRunViewWritesTheResumeFieldsUnderTheClientsNames(t *testing.T) {
 // A run's worktree lines are written under "worktree" with the keys the client reads, each value
 // on one line, and the field is left out for a run without a worktree.
 func TestRunViewWritesTheWorktreeLines(t *testing.T) {
-	server := &Server{opts: Options{ResultMaxBytes: 1024, Now: time.Now}}
+	server := &Server{}
+	server.opts.Store(&Options{ResultMaxBytes: 1024, Now: time.Now})
 	run := &doneRun{result: RunResult{State: "done", Worktree: []WorktreeLine{{Key: "worktree_branch", Value: "jad/b\nx"}}}}
 	view := server.view(&runEntry{run: run, started: time.Now()}, 1024)
 	data, _ := json.Marshal(view)

@@ -40,6 +40,8 @@ type workspaceSnapshot struct {
 	workspaces  []sessionfs.Workspace
 	watch       []string
 	fingerprint layoutFingerprint
+	// remoteAPI is the server.remote_api the load read; set by loadSnapshot only.
+	remoteAPI sessionfs.RemoteAPISettings
 }
 
 // layoutFingerprint is the state of each watched path: kind, size, modification time and mode,
@@ -136,6 +138,9 @@ func (r *Resolver) maybeRefreshLayout() {
 		return
 	}
 	next, err := r.loadSnapshot()
+	if err == nil {
+		err = r.commitSnapshot(next)
+	}
 	if errors.Is(err, errActiveRunModeChange) {
 		// Not a bad layout: it loads once the runs end, so the next check tries it again (it
 		// is not recorded in failedLayout). The warning is given once per state of the files.
@@ -148,16 +153,16 @@ func (r *Resolver) maybeRefreshLayout() {
 	if err != nil {
 		r.failedLayout = fingerprint
 		r.logger.Warn("the workspace layout changed but does not load; the last loaded one stays in use", "error", err)
-		return
 	}
-	r.publishSnapshot(next)
 }
 
 // ReloadWorkspaces loads global.json and the workspace.json files again and serves what they
 // now say: workspaces added to or removed from global.json, the profile_message rules, the
-// libraries and the tool definition files. The server settings and the start workspace stay
-// as the server started; a layout that does not load, or names another start workspace,
-// keeps the last good one and returns the error (wrapping sessionfs.ErrInvalidWorkspace). A
+// libraries, the tool definition files and server.remote_api (on, off, its limits, token table
+// and listener; see Service.ReconfigureRemoteAPI). The other server settings and the start
+// workspace stay as the server started; a layout that does not load, names another start
+// workspace or has a server.remote_api that cannot be served keeps the last good layout and
+// remote API and returns the error (wrapping sessionfs.ErrInvalidWorkspace). A
 // layout that switches the server between one workspace and several while a run is going is
 // refused with sessionfs.ErrWorkspaceConflict and stays on disk for the next reload. It returns
 // every known workspace.
@@ -171,10 +176,12 @@ func (r *Resolver) ReloadWorkspaces(ctx context.Context) ([]httpapi.WorkspaceInf
 	r.reloadMu.Lock()
 	defer r.reloadMu.Unlock()
 	next, err := r.loadSnapshot()
+	if err == nil {
+		err = r.commitSnapshot(next)
+	}
 	if err != nil {
 		return nil, err
 	}
-	r.publishSnapshot(next)
 	return workspaceInfos(next.workspaces), nil
 }
 
@@ -231,13 +238,15 @@ func (r *Resolver) RegisterWorkspace(ctx context.Context, id, path, label string
 	if err == nil {
 		info, err = registeredWorkspace(next, id)
 	}
+	if err == nil {
+		err = r.commitSnapshot(next)
+	}
 	if err != nil {
 		if restoreErr := backup.Restore(); restoreErr != nil {
 			return httpapi.WorkspaceInfo{}, errors.Join(err, fmt.Errorf("put %s back: %w", settingPath, restoreErr))
 		}
 		return httpapi.WorkspaceInfo{}, err
 	}
-	r.publishSnapshot(next)
 	return info, nil
 }
 
@@ -275,6 +284,7 @@ func (r *Resolver) loadSnapshot() (*workspaceSnapshot, error) {
 		r.logger.Warn("workspace layout reloaded with a warning", "warning", warning)
 	}
 	next := newWorkspaceSnapshot(loaded.Roots, loaded.Workspaces, r.reloadOptions)
+	next.remoteAPI = loaded.Server.RemoteAPI
 	next.fingerprint = fingerprintLayout(next.watch)
 	for path, state := range before {
 		if _, watched := next.fingerprint[path]; watched {
@@ -282,6 +292,26 @@ func (r *Resolver) loadSnapshot() (*workspaceSnapshot, error) {
 		}
 	}
 	return next, nil
+}
+
+// commitSnapshot applies next's server.remote_api and then serves next; reloadMu is held. A
+// server.remote_api that cannot be served leaves the snapshot and the remote API in force as
+// they are and returns the error, wrapping sessionfs.ErrInvalidWorkspace.
+func (r *Resolver) commitSnapshot(next *workspaceSnapshot) error {
+	if r.remoteAPIReload != nil {
+		if err := r.remoteAPIReload(next.remoteAPI); err != nil {
+			return fmt.Errorf("%w: %w", sessionfs.ErrInvalidWorkspace, err)
+		}
+	}
+	r.publishSnapshot(next)
+	return nil
+}
+
+// setRemoteAPIReload makes every reload apply server.remote_api through reload first.
+func (r *Resolver) setRemoteAPIReload(reload func(sessionfs.RemoteAPISettings) error) {
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	r.remoteAPIReload = reload
 }
 
 // publishSnapshot serves next; reloadMu is held. The session list's cached settings were

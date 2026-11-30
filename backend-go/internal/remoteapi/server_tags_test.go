@@ -163,7 +163,8 @@ func TestRunViewShowsTagsLiveAndAfterTheEnd(t *testing.T) {
 // The view's tags are its own: changing them does not change the run's.
 func TestRunViewTagsAreACopy(t *testing.T) {
 	run := &taggedFakeRun{fakeRun: newFakeRun(), tags: []string{"alpha"}}
-	server := &Server{opts: Options{Now: time.Now}}
+	server := &Server{}
+	server.opts.Store(&Options{Now: time.Now})
 	view := server.view(&runEntry{id: "rr_x", kind: "subagent", run: run, started: time.Now()}, 0)
 	view.Tags[0] = "changed"
 	if got := run.Tags(); got[0] != "alpha" {
