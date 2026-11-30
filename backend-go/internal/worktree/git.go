@@ -11,12 +11,15 @@ import (
 )
 
 // Launch is how one git command of a run starts inside the run's environment: the file that
-// runs, the name it runs as (argv[0]), its arguments and its whole environment.
+// runs, the name it runs as (argv[0]), its arguments, its whole environment and the files it
+// gets from fd 3 on (a sandbox's pinned bind sources). The files are the command's: runGit
+// closes them once the command started, or failed to.
 type Launch struct {
-	File  string
-	Argv0 string
-	Args  []string
-	Env   []string
+	File       string
+	Argv0      string
+	Args       []string
+	Env        []string
+	ExtraFiles []*os.File
 }
 
 // Launcher returns how to start git (the configured executable) with args in dir inside a
@@ -76,14 +79,18 @@ func runGit(ctx context.Context, options Options, spec gitCommand) (string, int,
 	// A command never waits for a password, and the messages stay parseable.
 	fixed := []string{"GIT_TERMINAL_PROMPT=0", "LC_ALL=C"}
 	var command *exec.Cmd
+	var extraFiles []*os.File
 	if spec.launcher != nil {
 		launch, err := spec.launcher(options.Git, arguments, spec.dir)
 		if err != nil {
+			closeFiles(launch.ExtraFiles)
 			return "", 0, fmt.Errorf("start git in the run's environment: %w", err)
 		}
+		extraFiles = launch.ExtraFiles
 		command = exec.CommandContext(ctx, launch.File, launch.Args...)
 		command.Args[0] = launch.Argv0
 		command.Env = append(append(append([]string(nil), launch.Env...), fixed...), spec.env...)
+		command.ExtraFiles = extraFiles
 	} else {
 		command = exec.CommandContext(ctx, options.Git, arguments...)
 		command.Env = append(append(os.Environ(), fixed...), spec.env...)
@@ -95,7 +102,13 @@ func runGit(ctx context.Context, options Options, spec gitCommand) (string, int,
 	if spec.stdout != nil {
 		command.Stdout = spec.stdout
 	}
-	err := command.Run()
+	// The launch's files are the child's from Start on: the parent's copies are closed then,
+	// whether it started or not.
+	err := command.Start()
+	closeFiles(extraFiles)
+	if err == nil {
+		err = command.Wait()
+	}
 	code := 0
 	if err != nil {
 		exitError, isExit := err.(*exec.ExitError)
@@ -114,6 +127,13 @@ func runGit(ctx context.Context, options Options, spec gitCommand) (string, int,
 		}
 	}
 	return strings.TrimRight(stdout.String(), "\n"), code, nil
+}
+
+// closeFiles closes each of files.
+func closeFiles(files []*os.File) {
+	for _, file := range files {
+		_ = file.Close()
+	}
 }
 
 func containsCode(codes []int, code int) bool {

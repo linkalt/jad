@@ -212,12 +212,13 @@ func collectLauncher(execution tools.ExecutionContext, tree *worktree.Tree) work
 		if err != nil {
 			return worktree.Launch{}, err
 		}
-		// worktree.Launch hands the git process no files: its binds go by name.
-		launch, err := sandboxed(&sandbox, executionPlace(execution, dir, tmp), git, resolved, args, sandboxBindsByName)
+		// The bind sources are pinned as git's fds from 3 on (worktree.Launch.ExtraFiles), which
+		// runGit closes once git started; an overlay run's launch joins its holder and binds by name.
+		launch, err := sandboxed(&sandbox, executionPlace(execution, dir, tmp), git, resolved, args, 0)
 		if err != nil {
 			return worktree.Launch{}, err
 		}
-		return worktree.Launch{File: launch.resolved, Argv0: launch.configured, Args: launch.args, Env: buildNativeBashEnvironment(os.Environ(), sessionfs.NativeBashSettings{}, "")}, nil
+		return worktree.Launch{File: launch.resolved, Argv0: launch.configured, Args: launch.args, Env: buildNativeBashEnvironment(os.Environ(), sessionfs.NativeBashSettings{}, ""), ExtraFiles: launch.withExtraFiles(nil)}, nil
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"jad/backend-go/internal/sessionfs"
@@ -153,7 +154,7 @@ type DelegatedWorktreeRecovery struct {
 // a record another process is working on. A record is removed once its run is finished; one whose
 // collection fails stays, with one more attempt, until settings' collect_attempts tries have
 // failed, and then stays for manual recovery (logged, never deleted); a record that cannot be
-// read is removed, and logged.
+// read is removed, and logged. Each repository a record names is then swept (worktree.Sweep).
 func RecoverDelegatedWorktrees(ctx context.Context, stateDir string, settings *sessionfs.NativeSubagentSettings, logger *slog.Logger) []DelegatedWorktreeRecovery {
 	if stateDir == "" {
 		return nil
@@ -176,6 +177,7 @@ func RecoverDelegatedWorktrees(ctx context.Context, stateDir string, settings *s
 	options := worktreeOptions(worktreeSettings)
 	self := currentServerIdentity()
 	var recovered []DelegatedWorktreeRecovery
+	var commons []string
 	for _, entry := range entries {
 		name := entry.Name()
 		if entry.IsDir() || !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".") {
@@ -191,6 +193,9 @@ func RecoverDelegatedWorktrees(ctx context.Context, stateDir string, settings *s
 			logger.Warn("drop an unreadable record of a delegated run's worktree", "record", path, "error", err)
 			_ = os.Remove(path)
 			continue
+		}
+		if !slices.Contains(commons, record.Common) {
+			commons = append(commons, record.Common)
 		}
 		if !record.Pending && (record.Server == self || foreignServerAlive(self, record.Server)) {
 			// A run that still goes, here or in another server on the same folders.
@@ -226,6 +231,11 @@ func RecoverDelegatedWorktrees(ctx context.Context, stateDir string, settings *s
 		if recovery.Path == "" {
 			_ = os.Remove(path + ".lock")
 		}
+	}
+	// What crashed creations left in the records' repositories, and their unheld base
+	// checkouts, go too (worktree.Sweep).
+	for _, common := range commons {
+		sweepWorktrees(ctx, common, options)
 	}
 	return recovered
 }

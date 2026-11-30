@@ -136,3 +136,52 @@ func TestOpenFinishesALeftWorktree(t *testing.T) {
 		}
 	}
 }
+
+// SEC-05: the files a Launch hands git reach it from fd 3 on, and runGit closes its own copies
+// once the command started, and also when it could not start.
+func TestLaunchExtraFilesReachTheCommandAndAreClosed(t *testing.T) {
+	if _, err := os.Stat("/proc/self/fd"); err != nil {
+		t.Skip("no /proc/self/fd")
+	}
+	pinned := filepath.Join(t.TempDir(), "pinned")
+	if err := os.WriteFile(pinned, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *os.File {
+		file, err := os.Open(pinned)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	launcherOf := func(file string, extra *os.File) Launcher {
+		return func(string, []string, string) (Launch, error) {
+			return Launch{File: file, Argv0: "sh", Args: []string{"-c", "readlink /proc/self/fd/3"}, Env: os.Environ(), ExtraFiles: []*os.File{extra}}, nil
+		}
+	}
+	extra := open()
+	out, _, err := runGit(context.Background(), testOptions(), gitCommand{dir: t.TempDir(), launcher: launcherOf("/bin/sh", extra)})
+	if err != nil || out != pinned {
+		t.Fatalf("fd 3 of the command = %q, %v; want %s", out, err, pinned)
+	}
+	if _, err := extra.Stat(); err == nil {
+		t.Fatal("the parent's copy is still open after the command started")
+	}
+	extra = open()
+	if _, _, err := runGit(context.Background(), testOptions(), gitCommand{dir: t.TempDir(), launcher: launcherOf(filepath.Join(t.TempDir(), "missing"), extra)}); err == nil {
+		t.Fatal("a command that cannot start ran")
+	}
+	if _, err := extra.Stat(); err == nil {
+		t.Fatal("the parent's copy is still open after the command failed to start")
+	}
+	extra = open()
+	failing := func(string, []string, string) (Launch, error) {
+		return Launch{ExtraFiles: []*os.File{extra}}, errors.New("no sandbox")
+	}
+	if _, _, err := runGit(context.Background(), testOptions(), gitCommand{dir: t.TempDir(), launcher: failing}); err == nil {
+		t.Fatal("a failed launch ran")
+	}
+	if _, err := extra.Stat(); err == nil {
+		t.Fatal("the parent's copy is still open after the launcher failed")
+	}
+}

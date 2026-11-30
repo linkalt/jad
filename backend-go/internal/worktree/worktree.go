@@ -74,6 +74,9 @@ type Options struct {
 	// the folders for manual recovery. The package only carries it: Finish never gives up, and
 	// nothing it keeps is deleted.
 	CollectAttempts int
+	// SweepInterval is how often a caller runs Sweep for a repository its runs use; zero runs
+	// none between the sweeps of its startup. The package only carries it.
+	SweepInterval time.Duration
 }
 
 // Tree is one run's worktree.

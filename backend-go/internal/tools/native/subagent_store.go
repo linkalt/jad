@@ -146,6 +146,49 @@ func (s *subagentStore) remove(id string) {
 	if err := os.Remove(filepath.Join(s.dir, id+".json")); err != nil && !os.IsNotExist(err) {
 		s.logger.Warn("remove sub-agent run manifest", "run", id, "error", err)
 	}
+	_ = os.Remove(filepath.Join(s.dir, id+subagentAdoptionLockSuffix))
+}
+
+// subagentAdoptionLockSuffix names a manifest's adoption lock file, <id>.json.lock, beside it
+// (the manifest itself is replaced by rename, which would leave a lock on its old inode). It is
+// made the first time a server adopts the run and removed with the manifest.
+const subagentAdoptionLockSuffix = ".json.lock"
+
+// subagentAdoptionStep, when set, is called with "lock" before a manifest's adoption lock is
+// tried and "locked" once it is held; it is a variable so a test can hold one server inside
+// the adoption while another starts.
+var subagentAdoptionStep func(step, id string)
+
+// adopt takes the adoption lock of a manifest that recovery is to change (a run a restart left
+// going, or one whose worktree is still to collect) and reads the manifest again under it, so
+// that of servers starting together on one folder a single one adopts the run: false, with no
+// lock, when another process holds it, the manifest is gone or unreadable now, or a live server
+// other than this one wrote it meanwhile (the winner, which owns the run now). The caller
+// closes the lock once its changes are saved. A lock file that cannot be made leaves the run
+// adopted without one, as before the lock existed.
+func (s *subagentStore) adopt(manifest subagentManifest) (subagentManifest, *os.File, bool) {
+	path := filepath.Join(s.dir, manifest.ID+".json")
+	if step := subagentAdoptionStep; step != nil {
+		step("lock", manifest.ID)
+	}
+	lock, err := lockRecord(filepath.Join(s.dir, manifest.ID+subagentAdoptionLockSuffix))
+	if err != nil {
+		s.logger.Warn("adopt a sub-agent run without its lock", "run", manifest.ID, "error", err)
+		return manifest, nil, true
+	}
+	if lock == nil {
+		s.logger.Info("leave a sub-agent run another server is adopting alone", "run", manifest.ID)
+		return subagentManifest{}, nil, false
+	}
+	if step := subagentAdoptionStep; step != nil {
+		step("locked", manifest.ID)
+	}
+	fresh, err := s.read(path, manifest.ID)
+	if err != nil || (fresh.Server != nil && foreignServerAlive(s.identity, *fresh.Server)) {
+		_ = lock.Close()
+		return subagentManifest{}, nil, false
+	}
+	return fresh, lock, true
 }
 
 // load reads every manifest. A file that is unreadable, of another version, named

@@ -69,11 +69,14 @@ type overlay struct {
 	state overlayState
 }
 
-// Phases of an overlay run (overlayState.Phase): running from its start; collect-pending from
-// the moment Finish starts to collect it until its folders are removed, so a collection that
-// failed, or that a crash cut off, is found again and the layers, which hold the run's work, are
-// never deleted meanwhile (docs/isolation-sandbox-design.md §10).
+// Phases of an overlay run (overlayState.Phase): creating while Create makes it (the record is
+// written right after the run's overlay lock is taken, before anything else of the run exists,
+// so a crash in between leaves a folder Sweep knows to remove); running from its start;
+// collect-pending from the moment Finish starts to collect it until its folders are removed, so
+// a collection that failed, or that a crash cut off, is found again and the layers, which hold
+// the run's work, are never deleted meanwhile (docs/isolation-sandbox-design.md §10).
 const (
+	PhaseCreating       = "creating"
 	PhaseRunning        = "running"
 	PhaseCollectPending = "collect-pending"
 )
@@ -254,6 +257,12 @@ func (t *Tree) addOverlay(ctx context.Context, relative string) (err error) {
 	if t.overlay.lock, err = lockOverlay(dir); err != nil {
 		return err
 	}
+	// Recorded before the base is held and the worktree registered: a crash from here on leaves
+	// a folder whose free lock and creating phase tell Sweep it is a creation nobody finishes.
+	t.overlay.state = overlayState{Version: 1, Mode: MaterializeOverlay, Start: t.Start, Phase: PhaseCreating}
+	if err := t.saveOverlayState(); err != nil {
+		return err
+	}
 	base, baseIndex, err := t.acquireBase(ctx)
 	if err != nil {
 		return err
@@ -321,7 +330,14 @@ func (t *Tree) openOverlay() error {
 		return fmt.Errorf("read the run's overlay record: %w", err)
 	}
 	var state overlayState
-	if err := json.Unmarshal(data, &state); err != nil || state.Mode != MaterializeOverlay || len(state.Lower) != 1 || !isCommitID(state.Start) {
+	if err := json.Unmarshal(data, &state); err != nil || state.Mode != MaterializeOverlay {
+		return fmt.Errorf("the run's overlay record %s is not readable", filepath.Join(dir, overlayStateName))
+	}
+	if state.Phase == PhaseCreating {
+		// Create did not finish it: nothing of the run ever ran, and Sweep removes it.
+		return fmt.Errorf("the overlay run at %s was never completely made (its creation was cut off)", dir)
+	}
+	if len(state.Lower) != 1 || !isCommitID(state.Start) {
 		return fmt.Errorf("the run's overlay record %s is not readable", filepath.Join(dir, overlayStateName))
 	}
 	// The lower layer is a complete entry of this repository's base cache: nothing else is

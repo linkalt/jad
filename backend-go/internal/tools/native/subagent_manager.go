@@ -112,6 +112,9 @@ type SubagentManager struct {
 	// runEnd, when set, is called outside every lock once a run that carries a lineage ended
 	// (SetRunEnd).
 	runEnd atomic.Pointer[func()]
+	// sweeps are the common git directories whose sweep loop (worktreeSweeps) the manager
+	// holds until Close.
+	sweeps map[string]struct{}
 }
 
 // NewSubagentManager returns an empty manager that keeps its runs in memory only.
@@ -162,18 +165,36 @@ func NewPersistentSubagentManager(options SubagentManagerOptions) *SubagentManag
 // built the manager, the only one known at startup; each session's own keep_finished applies
 // again as its runs end. A lost run's worktree is finished with worktreeOptions: its work is
 // committed to its branch and the folder removed, instead of being left where nobody looks.
+// A run recovery changes is adopted under its manifest's lock first (subagentStore.adopt), and
+// each repository a run's worktree record names is swept (worktree.Sweep) at the end.
 func (m *SubagentManager) recover(keep int, worktreeOptions worktree.Options) {
 	manifests := m.store.load()
 	now := m.now()
+	going := func(manifest subagentManifest) bool {
+		return manifest.State == subagentRunQueued || manifest.State == subagentRunRunning
+	}
+	var commons []string
 	for _, manifest := range manifests {
+		if record := manifest.Worktree; record != nil && record.Common != "" && !slices.Contains(commons, record.Common) {
+			commons = append(commons, record.Common)
+		}
 		// A run of another server that is still going on this directory is not ours:
 		// marking it lost or pruning it would corrupt that server's runs.
 		if manifest.Server != nil && foreignServerAlive(m.store.identity, *manifest.Server) {
 			m.logger().Info("leave the sub-agent runs of another running server alone", "run", manifest.ID, "pid", manifest.Server.PID)
 			continue
 		}
+		var lock *os.File
+		if going(manifest) || (manifest.Worktree != nil && manifest.Worktree.Path != "") {
+			// Changed only under its adoption lock, as read again under it: another server
+			// starting on the same folder adopts it, or finds it adopted.
+			var adopted bool
+			if manifest, lock, adopted = m.store.adopt(manifest); !adopted {
+				continue
+			}
+		}
 		run := restoredSubagentRun(manifest, m.store)
-		if manifest.State == subagentRunQueued || manifest.State == subagentRunRunning {
+		if going(manifest) {
 			run.state = subagentRunLost
 			run.reason = "the server stopped while the run was going"
 			run.endedAt = now
@@ -183,8 +204,16 @@ func (m *SubagentManager) recover(keep int, worktreeOptions worktree.Options) {
 			// A finished run whose collection failed: its folders were kept, and are tried again.
 			recoverWorktree(context.Background(), run, worktreeOptions)
 		}
+		if lock != nil {
+			_ = lock.Close()
+		}
 		m.runs[run.id] = run
 		m.finished = append(m.finished, run.id)
+	}
+	// What crashed creations left in the repositories the runs name, and their unheld base
+	// checkouts, go now; the loops of the repositories the server's runs use go on from there.
+	for _, common := range commons {
+		sweepWorktrees(context.Background(), common, worktreeOptions)
 	}
 	sort.SliceStable(m.finished, func(i, j int) bool {
 		a, b := m.runs[m.finished[i]], m.runs[m.finished[j]]
@@ -1447,6 +1476,9 @@ func (m *SubagentManager) Close() error {
 		onClosed()
 	}
 	m.cancel()
+	// After the runs' contexts ended, so that a sweep waiting for a run's repository lock is
+	// not kept waiting by a creation of that run.
+	m.releaseWorktreeSweeps()
 	returned := make(chan struct{})
 	go func() {
 		m.active.Wait()

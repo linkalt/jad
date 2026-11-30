@@ -117,6 +117,13 @@ func TestCollectRunsInTheRunsSandbox(t *testing.T) {
 	if err != nil || filepath.Base(launch.File) != "bwrap" {
 		t.Fatalf("launch = %+v, err %v", launch, err)
 	}
+	// SEC-05: the binds are pinned, as git's fds from 3 on, which runGit closes after the start.
+	if len(launch.ExtraFiles) == 0 || !strings.Contains(strings.Join(launch.Args, " "), "--bind-fd 3 ") {
+		t.Fatalf("the collection's binds are not pinned: files %d, args %v", len(launch.ExtraFiles), launch.Args)
+	}
+	for _, file := range launch.ExtraFiles {
+		_ = file.Close()
+	}
 	outcome, err := tree.Finish(context.Background(), "collected", launcher)
 	if err != nil || !outcome.Changed {
 		t.Fatalf("outcome = %+v, err %v", outcome, err)

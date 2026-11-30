@@ -113,6 +113,8 @@ func worktreeOptions(settings sessionfs.NativeSubagentWorktreeSettings) worktree
 		Timeout:      time.Duration(timeout) * time.Millisecond,
 
 		CollectAttempts: collectAttempts(settings.CollectAttempts),
+		// Zero (also in settings built in code) sweeps only at startup.
+		SweepInterval: time.Duration(settings.BaseCacheGCIntervalMS) * time.Millisecond,
 	}
 }
 
@@ -166,6 +168,7 @@ func (m *SubagentManager) openWorktree(ctx context.Context, run *subagentRun, sp
 	if holder != nil {
 		attachHolder(tree, holder)
 	}
+	m.holdWorktreeSweep(tree.Common(), spec.worktree.options)
 	// The run's MCP servers start in the worktree when the run needs them (startRunMCP).
 	execution.MCPRoute, _ = openRunMCP(tree, execution.WorkspaceOrigin)
 	run.setWorktree(record)

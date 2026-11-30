@@ -22,9 +22,11 @@ const (
 	maxNativeSubagentWorktreeTimeoutMS        = int64(600_000)
 	defaultNativeSubagentWorktreeCollectTries = 3
 	maxNativeSubagentWorktreeCollectTries     = 100
+	defaultNativeSubagentWorktreeGCIntervalMS = int64(300_000)
+	maxNativeSubagentWorktreeGCIntervalMS     = int64(86_400_000)
 )
 
-var nativeSubagentWorktreeKeys = []string{"dir", "branch_prefix", "git", "author_name", "author_email", "commit_hooks", "timeout_ms", "collect_attempts"}
+var nativeSubagentWorktreeKeys = []string{"dir", "branch_prefix", "git", "author_name", "author_email", "commit_hooks", "timeout_ms", "collect_attempts", "base_cache_gc_interval_ms"}
 
 // NativeSubagentWorktreeSettings configure the git worktrees of the agents with isolation
 // worktree.
@@ -48,6 +50,10 @@ type NativeSubagentWorktreeSettings struct {
 	// import it into the repository) before it keeps the folders for manual recovery: the
 	// first try when the run ends, then one at each server start and each later isolated run.
 	CollectAttempts int
+	// BaseCacheGCIntervalMS is how often the overlay folders crashed creations left and the
+	// unheld base checkouts of a repository the server's isolated runs use are removed
+	// (worktree.Sweep); 0 sweeps only at server start.
+	BaseCacheGCIntervalMS int64
 }
 
 // DefaultNativeSubagentWorktreeSettings are the settings of a section without worktree.
@@ -59,7 +65,8 @@ func DefaultNativeSubagentWorktreeSettings() NativeSubagentWorktreeSettings {
 		AuthorEmail:  defaultNativeSubagentWorktreeAuthorEmail,
 		TimeoutMS:    defaultNativeSubagentWorktreeTimeoutMS,
 
-		CollectAttempts: defaultNativeSubagentWorktreeCollectTries,
+		CollectAttempts:       defaultNativeSubagentWorktreeCollectTries,
+		BaseCacheGCIntervalMS: defaultNativeSubagentWorktreeGCIntervalMS,
 	}
 }
 
@@ -171,6 +178,9 @@ func normalizeNativeSubagentWorktree(raw json.RawMessage, cwd, settingPath strin
 		return NativeSubagentWorktreeSettings{}, err
 	}
 	settings.CollectAttempts = int(tries)
+	if settings.BaseCacheGCIntervalMS, err = configuredInteger(fields, "base_cache_gc_interval_ms", defaultNativeSubagentWorktreeGCIntervalMS, 0, maxNativeSubagentWorktreeGCIntervalMS, settingPath, section); err != nil {
+		return NativeSubagentWorktreeSettings{}, err
+	}
 	return settings, nil
 }
 
