@@ -26,6 +26,12 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == native.SandboxNetForwardCommand {
 		os.Exit(native.RunSandboxNetForward(os.Args[2:], os.Stderr))
 	}
+	// On Linux an unsandboxed bash, exec, tool_smith or hook child starts under jad's binary
+	// as its subreaper (native's init runs it when the start is marked); it reads no
+	// configuration either.
+	if len(os.Args) > 1 && os.Args[1] == native.ExecReaperCommand {
+		os.Exit(native.RunExecReaper(os.Args[2:], os.Stderr))
+	}
 	if err := run(); err != nil {
 		if errors.Is(err, errCheckFailed) {
 			os.Exit(1)

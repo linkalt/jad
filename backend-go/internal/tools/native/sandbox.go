@@ -52,6 +52,8 @@ type sandboxLaunch struct {
 	// them after the caller's own extra files (withExtraFiles). Close closes them once the
 	// child started, or did not.
 	bindFiles []*os.File
+	// direct is a launch of the program itself, with no sandbox or holder in front of it.
+	direct bool
 }
 
 // withExtraFiles are the files the child gets from fd 3 on: the caller's own, then the
@@ -116,7 +118,7 @@ func sandboxed(sandbox *sessionfs.SandboxSettings, place sandboxPlace, configure
 // sandboxedLaunch is sandboxed without an overlay run's holder.
 func sandboxedLaunch(sandbox *sessionfs.SandboxSettings, place sandboxPlace, configured, resolved string, args []string, extraFiles int) (sandboxLaunch, error) {
 	if sandbox == nil {
-		return sandboxLaunch{configured: configured, resolved: resolved, args: args}, nil
+		return sandboxLaunch{configured: configured, resolved: resolved, args: args, direct: true}, nil
 	}
 	place.profileData = sandbox.ProfileData
 	if sandbox.Backend != sessionfs.SandboxBackendCommand {

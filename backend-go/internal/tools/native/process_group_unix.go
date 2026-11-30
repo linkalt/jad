@@ -16,6 +16,9 @@ func signalProcessGroup(command *exec.Cmd, force bool) {
 	if command == nil || command.Process == nil {
 		return
 	}
+	if signalExecReaper(command.Process.Pid, force) {
+		return
+	}
 	signal := syscall.SIGTERM
 	if force {
 		signal = syscall.SIGKILL
@@ -44,6 +47,9 @@ func cancelKillIfGroupGone(timer *time.Timer, command *exec.Cmd) {
 }
 
 func signalProcessGroupID(pgid int, force bool) {
+	if signalExecReaper(pgid, force) {
+		return
+	}
 	signal := syscall.SIGTERM
 	if force {
 		signal = syscall.SIGKILL

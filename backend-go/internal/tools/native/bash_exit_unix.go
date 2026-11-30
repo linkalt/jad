@@ -17,15 +17,21 @@ func bashExitStatus(waitErr error) (int, bool, string) {
 		return 0, false, ""
 	}
 	if status, ok := exitError.Sys().(syscall.WaitStatus); ok {
-		if status.Signaled() {
-			return 0, false, bashSignalName(status.Signal())
-		}
-		return status.ExitStatus(), true, ""
+		return waitStatusExit(status)
 	}
 	if code := exitError.ExitCode(); code >= 0 {
 		return code, true, ""
 	}
 	return 0, false, ""
+}
+
+// waitStatusExit is the exit code, or the signal, of a wait status: a child's own, or the
+// one the exec reaper reports for the program it started.
+func waitStatusExit(status syscall.WaitStatus) (int, bool, string) {
+	if status.Signaled() {
+		return 0, false, bashSignalName(status.Signal())
+	}
+	return status.ExitStatus(), true, ""
 }
 
 func bashSignalName(signal syscall.Signal) string {

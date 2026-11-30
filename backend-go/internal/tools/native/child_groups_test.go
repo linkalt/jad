@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -195,11 +196,21 @@ func TestRunEndSweepCoversToolSmithBackgroundJob(t *testing.T) {
 		sweep()
 		expectAlive(t, pid, "kill_children_on_run_end off still stopped the job")
 	})
-	t.Run("detached control escapes the sweep", func(t *testing.T) {
+	// A detached job (setsid) leaves the call's process group; on Linux the exec reaper still
+	// adopts it, so the sweep stops it too (TOOL-01).
+	t.Run("detached job is swept too", func(t *testing.T) {
+		if runtime.GOOS != "linux" {
+			t.Skip("the exec reaper runs on Linux only")
+		}
 		ctx, sweep := WithChildGroups(context.Background())
 		pid := start(t, ctx, true, true)
+		if !alive(pid) {
+			t.Fatal("detached job died with the call")
+		}
 		sweep()
-		expectAlive(t, pid, "detached job was swept; the control no longer shows why detached was removed")
+		if !waitDead(pid) {
+			t.Fatal("detached job survived the run end")
+		}
 	})
 }
 

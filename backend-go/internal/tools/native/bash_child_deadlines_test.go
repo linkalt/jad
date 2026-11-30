@@ -2,7 +2,9 @@ package native
 
 import (
 	"context"
+	"os"
 	"os/exec"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -50,27 +52,47 @@ func TestRunBashCommandZeroDeadlinesTakeTheDefaults(t *testing.T) {
 	}
 }
 
-// A descendant in its own session survives the group kill and keeps the output pipes open;
-// killDeadline is how long the call waits for it after SIGKILL before it returns anyway.
-func TestRunBashCommandKillDeadlineIsTheRequestsOwn(t *testing.T) {
-	if _, err := exec.LookPath("setsid"); err != nil {
-		t.Skip("setsid is not installed")
+// heldPipeChild starts sleep 10 in its own process group with a stdout pipe whose write end
+// the test also holds, as a descendant out of the kill's reach would: the pipe stays open
+// after the child is killed until the cleanup closes it.
+func heldPipeChild(t *testing.T) *startedBashChild {
+	t.Helper()
+	stdoutReader, stdoutWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = stdoutWriter.Close() })
+	stderrReader, stderrWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command("sleep", "10")
+	command.Stdout, command.Stderr = stdoutWriter, stderrWriter
+	configureProcessGroup(command)
+	if err := command.Start(); err != nil {
+		t.Skip("cannot start sleep: " + err.Error())
+	}
+	_ = stderrWriter.Close()
+	child := &startedBashChild{command: command, stdout: stdoutReader, stderr: stderrReader}
+	child.watch()
+	return child
+}
+
+// An output pipe that stays open after SIGKILL makes the call wait; killDeadline is how long
+// it waits after SIGKILL before it returns anyway.
+func TestRunBashCommandKillDeadlineIsTheRequestsOwn(t *testing.T) {
 	run := func(deadline time.Duration) (time.Duration, bool) {
 		started := time.Now()
-		child := runBashCommand(context.Background(), bashChildRequest{
-			file:         "/bin/sh",
-			args:         []string{"-c", "setsid sleep 3 & sleep 10"},
-			cwd:          t.TempDir(),
-			environment:  []string{"PATH=/usr/bin:/bin"},
+		child := superviseBashChild(context.Background(), bashChildRequest{
+			collector:    newBashOutputCollector(bashStreamLimits{}, bashStreamLimits{}, 0, true),
 			timeout:      50 * time.Millisecond,
 			killGrace:    50 * time.Millisecond,
 			killDeadline: deadline,
 			// Longer than any killDeadline here, so the drain timer cannot end the call first.
 			drainAfterExit: 30 * time.Second,
-		})
-		if child.spawnError != nil {
-			t.Skip("cannot start /bin/sh: " + child.spawnError.Error())
+		}, heldPipeChild(t), started, bashChildResult{spill: make(map[bashStream]bashSpillOutcome)})
+		if !child.timedOut || child.signal != "SIGTERM" {
+			t.Fatalf("timedOut=%v signal=%q, want a timeout that ended the child with SIGTERM", child.timedOut, child.signal)
 		}
 		return time.Since(started), child.leftRunning
 	}
@@ -85,14 +107,14 @@ func TestRunBashCommandKillDeadlineIsTheRequestsOwn(t *testing.T) {
 }
 
 // Without a request value the call keeps the old 2 s wait.
+// The output pipes' write ends are held here too (holdBashOutputPipes), so the call waits for
+// them after SIGKILL.
 func TestRunBashCommandZeroKillDeadlineTakesTheDefault(t *testing.T) {
-	if _, err := exec.LookPath("setsid"); err != nil {
-		t.Skip("setsid is not installed")
-	}
+	holdBashOutputPipes(t)
 	started := time.Now()
 	child := runBashCommand(context.Background(), bashChildRequest{
 		file:        "/bin/sh",
-		args:        []string{"-c", "setsid sleep 4 & sleep 10"},
+		args:        []string{"-c", "sleep 10"},
 		cwd:         t.TempDir(),
 		environment: []string{"PATH=/usr/bin:/bin"},
 		timeout:     50 * time.Millisecond,
@@ -106,4 +128,24 @@ func TestRunBashCommandZeroKillDeadlineTakesTheDefault(t *testing.T) {
 	if elapsed := time.Since(started); !child.leftRunning || elapsed < bashKillDeadline {
 		t.Fatalf("leftRunning=%v after %v, want true and at least %v", child.leftRunning, elapsed, bashKillDeadline)
 	}
+}
+
+// holdBashOutputPipes makes every pipe runBashCommand opens keep a second write end, open until
+// the test ends: like a descendant that outlives every kill.
+func holdBashOutputPipes(t *testing.T) {
+	installBashSeams(t, func() (*os.File, *os.File, error) {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			return nil, nil, err
+		}
+		fd, err := syscall.Dup(int(writer.Fd()))
+		if err != nil {
+			_ = reader.Close()
+			_ = writer.Close()
+			return nil, nil, err
+		}
+		held := os.NewFile(uintptr(fd), "held")
+		t.Cleanup(func() { _ = held.Close() })
+		return reader, writer, nil
+	}, newInterpreterCommand)
 }

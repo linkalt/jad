@@ -1,0 +1,363 @@
+//go:build linux
+
+package native
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// markedSleep is a sleep command whose duration no other process uses, so the test finds
+// it in /proc by its command line, inside a sandbox's PID namespace too.
+func markedSleep() string {
+	return fmt.Sprintf("60.%09d", time.Now().UnixNano()%1_000_000_000)
+}
+
+// markedSleepPID is the host pid of the live process running sleep marker, 0 if none.
+func markedSleepPID(marker string) int {
+	entries, _ := os.ReadDir("/proc")
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil {
+			continue
+		}
+		data, err := os.ReadFile("/proc/" + entry.Name() + "/cmdline")
+		if err == nil && bytes.HasSuffix(data, []byte("\x00"+marker+"\x00")) && alive(pid) {
+			return pid
+		}
+	}
+	return 0
+}
+
+// waitMarkedSleep waits until the marked sleep runs and returns its pid.
+func waitMarkedSleep(t *testing.T, marker string) int {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if pid := markedSleepPID(marker); pid != 0 {
+			return pid
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("sleep %s never started", marker)
+	return 0
+}
+
+func requireSetsid(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("setsid"); err != nil {
+		t.Skip("setsid is not installed")
+	}
+}
+
+// setsidSleep is a shell command that leaves a sleep in its own session that ignores
+// SIGTERM, so only the hard kill stops it.
+func setsidSleep(marker string) string {
+	return `setsid sh -c 'trap "" TERM; exec sleep ` + marker + `'`
+}
+
+// setsidRequest runs a shell that leaves a setsid sleep holding its stdout, then waits.
+func setsidRequest(t *testing.T, marker string) bashChildRequest {
+	return bashChildRequest{
+		file:        "/bin/sh",
+		args:        []string{"-c", setsidSleep(marker) + " & sleep 30"},
+		cwd:         t.TempDir(),
+		environment: []string{"PATH=/usr/bin:/bin"},
+		killGrace:   100 * time.Millisecond,
+	}
+}
+
+// expectGone fails unless the process with pid is gone within waitDead's wait.
+func expectGone(t *testing.T, pid int, what string) {
+	t.Helper()
+	if !waitDead(pid) {
+		t.Fatalf("%s: setsid sleep %d still runs", what, pid)
+	}
+}
+
+// TOOL-01: a child that calls setsid leaves the call's process group; the exec reaper still
+// stops it on the call's timeout and cancel.
+func TestSetsidChildDiesWithTheCall(t *testing.T) {
+	requireSetsid(t)
+	cases := map[string]func(*testing.T, string) bashChildResult{
+		"timeout": func(t *testing.T, marker string) bashChildResult {
+			request := setsidRequest(t, marker)
+			request.timeout = time.Second
+			return runBashCommand(context.Background(), request)
+		},
+		"cancel": func(t *testing.T, marker string) bashChildResult {
+			ctx, cancel := context.WithCancel(context.Background())
+			go func() {
+				// Not waitMarkedSleep: only the test's goroutine may fail it.
+				for deadline := time.Now().Add(10 * time.Second); markedSleepPID(marker) == 0 && time.Now().Before(deadline); {
+					time.Sleep(10 * time.Millisecond)
+				}
+				cancel()
+			}()
+			return runBashCommand(ctx, setsidRequest(t, marker))
+		},
+	}
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) {
+			marker := markedSleep()
+			done := make(chan bashChildResult, 1)
+			go func() { done <- run(t, marker) }()
+			pid := waitMarkedSleep(t, marker)
+			t.Cleanup(func() { killIfMarked(pid, marker) })
+			result := <-done
+			if result.spawnError != nil {
+				t.Fatal(result.spawnError)
+			}
+			if result.leftRunning || result.timedOut != (name == "timeout") || result.aborted != (name == "cancel") {
+				t.Fatalf("result %+v, want a %s call that left nothing running", result, name)
+			}
+			expectGone(t, pid, name)
+		})
+	}
+}
+
+// SIGTERM reaches a setsid descendant too: one that ends on it ends the call long before the
+// kill grace would bring SIGKILL.
+func TestSetsidChildGetsTheCallsSIGTERM(t *testing.T) {
+	requireSetsid(t)
+	marker := markedSleep()
+	request := setsidRequest(t, marker)
+	request.args = []string{"-c", "setsid sleep " + marker + " & sleep 30"}
+	request.timeout = 300 * time.Millisecond
+	request.killGrace = 20 * time.Second
+	done := make(chan bashChildResult, 1)
+	started := time.Now()
+	go func() { done <- runBashCommand(context.Background(), request) }()
+	pid := waitMarkedSleep(t, marker)
+	t.Cleanup(func() { killIfMarked(pid, marker) })
+	result := <-done
+	if elapsed := time.Since(started); elapsed > 10*time.Second || !result.timedOut || result.termination != "sigterm" {
+		t.Fatalf("result %+v after %v, want a timeout that SIGTERM alone ended", result, elapsed)
+	}
+	expectGone(t, pid, "SIGTERM")
+}
+
+// The reaper keeps none of the call's pipes: a setsid leftover that closed them does not hold
+// the call's end for the drain wait, though the reaper stays for it.
+func TestExecReaperLeavesTheOutputToTheProgram(t *testing.T) {
+	requireSetsid(t)
+	marker := markedSleep()
+	t.Cleanup(func() {
+		if pid := markedSleepPID(marker); pid != 0 {
+			killIfMarked(pid, marker)
+		}
+	})
+	extraReader, extraWriter, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extraReader.Close()
+	started := time.Now()
+	result := runBashCommand(context.Background(), bashChildRequest{
+		file:           "/bin/sh",
+		args:           []string{"-c", "setsid sleep " + marker + " >/dev/null 2>&1 </dev/null 3>&- & echo started"},
+		cwd:            t.TempDir(),
+		environment:    []string{"PATH=/usr/bin:/bin"},
+		drainAfterExit: 20 * time.Second,
+		extraFiles:     []*os.File{extraWriter},
+	})
+	_ = extraWriter.Close()
+	if elapsed := time.Since(started); result.spawnError != nil || elapsed > 10*time.Second || !result.hasExitCode || result.exitCode != 0 {
+		t.Fatalf("result %+v after %v, want exit 0 without the drain wait", result, elapsed)
+	}
+	waitMarkedSleep(t, marker)
+	// fd 3 is closed everywhere once the shell is gone: the staying reaper holds no copy.
+	_ = extraReader.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := extraReader.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatalf("reading fd 3's pipe: %v, want EOF", err)
+	}
+}
+
+// The sleep in its own session outlives the call that ends normally, as a background job
+// does, until the run-end sweep or, with kill_process_group "always", the call's end.
+func TestSetsidLeftoverIsSweptAtRunEnd(t *testing.T) {
+	requireSetsid(t)
+	// start runs the call and returns the marked sleep it left, which is started (the call
+	// waits for it a little) and stays killed at the test's end either way.
+	start := func(t *testing.T, ctx context.Context, sweep bool, killGroup string) string {
+		root := t.TempDir()
+		bash := bashTestSettings(t, root)
+		bash.KillProcessGroup = killGroup
+		bash.KillChildrenOnRunEnd = sweep
+		marker := markedSleep()
+		t.Cleanup(func() {
+			if pid := markedSleepPID(marker); pid != 0 {
+				killIfMarked(pid, marker)
+			}
+		})
+		runExecWith(ctx, root, execTestSettings(), bash, map[string]any{"lang": "bash", "code": setsidSleep(marker) + " >/dev/null 2>&1 & sleep 0.3"})
+		return marker
+	}
+	t.Run("sweep", func(t *testing.T) {
+		ctx, sweep := WithChildGroups(context.Background())
+		pid := waitMarkedSleep(t, start(t, ctx, true, "timeout_only"))
+		expectAlive(t, pid, "the setsid sleep died before the run ended")
+		sweep()
+		expectGone(t, pid, "sweep")
+	})
+	t.Run("sweep off", func(t *testing.T) {
+		ctx, sweep := WithChildGroups(context.Background())
+		pid := waitMarkedSleep(t, start(t, ctx, false, "timeout_only"))
+		sweep()
+		expectAlive(t, pid, "kill_children_on_run_end off still stopped the setsid sleep")
+	})
+	t.Run("kill always", func(t *testing.T) {
+		ctx, _ := WithChildGroups(context.Background())
+		marker := start(t, ctx, false, "always")
+		deadline := time.Now().Add(5 * time.Second)
+		for markedSleepPID(marker) != 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("kill_process_group always left the setsid sleep running")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+}
+
+// Under bwrap the reaper is not used: the sandbox's own PID namespace ends with it.
+func TestSetsidChildDiesWithTheCallUnderBwrap(t *testing.T) {
+	requireBwrap(t)
+	requireSetsid(t)
+	marker := markedSleep()
+	root := t.TempDir()
+	request := setsidRequest(t, marker)
+	request.cwd, request.workspace, request.tmp = root, root, t.TempDir()
+	request.sandbox = bwrapSandbox()
+	request.timeout = time.Second
+	done := make(chan bashChildResult, 1)
+	go func() { done <- runBashCommand(context.Background(), request) }()
+	pid := waitMarkedSleep(t, marker)
+	t.Cleanup(func() { killIfMarked(pid, marker) })
+	result := <-done
+	if result.spawnError != nil || !result.timedOut || result.leftRunning {
+		t.Fatalf("result %+v, want a timed out call that left nothing running", result)
+	}
+	expectGone(t, pid, "bwrap timeout")
+}
+
+// When jad ends, the reaper's parent-death signal stops the program and every descendant:
+// SIGTERM, and SIGKILL after the call's kill grace for the setsid sleep that ignores it.
+func TestExecReaperStopsEverythingWhenJadEnds(t *testing.T) {
+	requireSetsid(t)
+	command := exec.Command("/bin/true")
+	status, err := prepareExecReaper(command, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = status.file.Close()
+	_ = status.writer.Close()
+	if command.SysProcAttr.Pdeathsig != execReaperParentGone {
+		t.Fatalf("Pdeathsig = %v, want %v", command.SysProcAttr.Pdeathsig, execReaperParentGone)
+	}
+	marker := markedSleep()
+	done := make(chan bashChildResult, 1)
+	go func() { done <- runBashCommand(context.Background(), setsidRequest(t, marker)) }()
+	pid := waitMarkedSleep(t, marker)
+	t.Cleanup(func() { killIfMarked(pid, marker) })
+	// The sleep's parent is the call's shell, whose parent is the reaper; signalling it
+	// stands for jad's end here.
+	sleepStat, ok := readProcStat(pid)
+	if !ok {
+		t.Fatal("cannot read the sleep's stat")
+	}
+	shellStat, ok := readProcStat(sleepStat.ppid)
+	if !ok {
+		t.Fatal("cannot read the call's shell's stat")
+	}
+	reaper := shellStat.ppid
+	execReapers.Lock()
+	_, known := execReapers.processes[reaper]
+	execReapers.Unlock()
+	if !known {
+		t.Fatalf("process %d above the call's shell is no exec reaper", reaper)
+	}
+	if err := syscall.Kill(reaper, execReaperParentGone); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-done:
+		if result.signal != "SIGTERM" {
+			t.Fatalf("the call's shell ended with %+v, want SIGTERM", result)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call did not end after the reaper's parent-death signal")
+	}
+	expectGone(t, pid, "parent death")
+}
+
+// The reaper hands the program the call's fds from 3 on, its input and output, and its exit
+// code or signal as the program's own.
+func TestExecReaperKeepsFilesAndExitStatus(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	ended, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ended.Close()
+	result := runBashCommand(context.Background(), bashChildRequest{
+		file:        "/bin/sh",
+		args:        []string{"-c", `read line; echo "$line" >&4; echo out; echo err >&2; test "$JAD_EXEC_REAPER" = "" || echo leaked; exit 7`},
+		cwd:         t.TempDir(),
+		environment: []string{"PATH=/usr/bin:/bin"},
+		stdin:       "piped\n",
+		extraFiles:  []*os.File{ended, writer},
+		collector:   newBashOutputCollector(bashStreamLimits{headBytes: 64, tailBytes: 64}, bashStreamLimits{headBytes: 64, tailBytes: 64}, 200, false),
+	})
+	_ = writer.Close()
+	if result.spawnError != nil {
+		t.Fatal(result.spawnError)
+	}
+	got, _ := io.ReadAll(reader)
+	if string(got) != "piped\n" {
+		t.Fatalf("fd 4 got %q, want the input line", got)
+	}
+	if !result.hasExitCode || result.exitCode != 7 {
+		t.Fatalf("exit %d (has %v), want 7", result.exitCode, result.hasExitCode)
+	}
+	if stdout := result.output.stdout.text; !strings.Contains(stdout, "out") || strings.Contains(stdout, "leaked") {
+		t.Fatalf("stdout %q, want out and no reaper variable", stdout)
+	}
+	if !strings.Contains(result.output.stderr.text, "err") {
+		t.Fatalf("stderr %q", result.output.stderr.text)
+	}
+	signalled := runBashCommand(context.Background(), bashChildRequest{
+		file: "/bin/sh", args: []string{"-c", "kill -TERM $$"}, cwd: t.TempDir(), environment: []string{"PATH=/usr/bin:/bin"},
+	})
+	if signalled.signal != "SIGTERM" || signalled.hasExitCode {
+		t.Fatalf("signal %q (exit %d, has %v), want SIGTERM", signalled.signal, signalled.exitCode, signalled.hasExitCode)
+	}
+	notExecutable := filepath.Join(t.TempDir(), "script")
+	if err := os.WriteFile(notExecutable, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	refused := runBashCommand(context.Background(), bashChildRequest{file: notExecutable, cwd: t.TempDir(), environment: []string{"PATH=/usr/bin:/bin"}})
+	if !os.IsPermission(refused.spawnError) {
+		t.Fatalf("spawnError = %v, want permission denied as a direct start reports it", refused.spawnError)
+	}
+}
+
+// killIfMarked kills pid if it still runs the marked sleep, so a failed test leaves nothing.
+func killIfMarked(pid int, marker string) {
+	if markedSleepPID(marker) == pid {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+}

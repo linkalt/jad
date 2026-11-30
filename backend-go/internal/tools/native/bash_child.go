@@ -160,7 +160,21 @@ func runBashCommand(ctx context.Context, request bashChildRequest) bashChildResu
 		defer stdinWriter.Close()
 	}
 	configureProcessGroup(command)
-	err = command.Start()
+	var reaper *execReaperStatus
+	if launch.direct {
+		// Unsandboxed: a descendant that calls setsid leaves the process group, so the
+		// program starts under the exec reaper, which keeps it (TOOL-01). A bwrap sandbox's
+		// own PID namespace ends with it already; other sandboxes and an overlay run's
+		// holder are started as before.
+		reaper, err = prepareExecReaper(command, request.killGrace)
+	}
+	if err == nil {
+		if reaper != nil {
+			err = reaper.start(command)
+		} else {
+			err = command.Start()
+		}
+	}
 	// The child has its own copies of the sandbox's bind sources now.
 	launch.Close()
 	if err != nil {
@@ -185,7 +199,7 @@ func runBashCommand(ctx context.Context, request bashChildRequest) bashChildResu
 		}(stdinWriter, request.stdin)
 	}
 
-	child := &startedBashChild{command: command, stdout: stdoutReader, stderr: stderrReader}
+	child := &startedBashChild{command: command, stdout: stdoutReader, stderr: stderrReader, reaper: reaper}
 	child.watch()
 	return superviseBashChild(ctx, request, child, started, result)
 }
@@ -195,16 +209,30 @@ func runBashCommand(ctx context.Context, request bashChildRequest) bashChildResu
 type startedBashChild struct {
 	command        *exec.Cmd
 	stdout, stderr *os.File
-	// done is closed once Wait returned; waitErr is its result.
-	done    chan struct{}
-	waitErr error
+	// reaper, when set, is the status pipe of the exec reaper command runs; the program it
+	// started is the child then.
+	reaper *execReaperStatus
+	// done is closed once the child exited; exitCode, hasExitCode and signal are its status
+	// (bashExitStatus).
+	done        chan struct{}
+	exitCode    int
+	hasExitCode bool
+	signal      string
 }
 
 // watch waits for the child in the background, so its exit is seen even before a call takes it.
 func (c *startedBashChild) watch() {
 	c.done = make(chan struct{})
+	if c.reaper != nil {
+		c.watchExecReaper()
+		return
+	}
+	c.watchCommand()
+}
+
+func (c *startedBashChild) watchCommand() {
 	go func() {
-		c.waitErr = c.command.Wait()
+		c.exitCode, c.hasExitCode, c.signal = bashExitStatus(c.command.Wait())
 		close(c.done)
 	}()
 }
@@ -251,7 +279,6 @@ func superviseBashChild(ctx context.Context, request bashChildRequest, child *st
 	var drainTimer *time.Timer
 	var drainChannel <-chan time.Time
 	waitDone, readersFinished := false, false
-	var waitErr error
 	cleanupStarted := false
 	forcedFinish := false
 	var cleanupKillTimer *time.Timer
@@ -288,10 +315,9 @@ func superviseBashChild(ctx context.Context, request bashChildRequest, child *st
 	for !waitDone || !readersFinished {
 		select {
 		case <-waitChannel:
-			waitErr = child.waitErr
 			waitDone = true
 			waitChannel = nil
-			result.exitCode, result.hasExitCode, result.signal = bashExitStatus(waitErr)
+			result.exitCode, result.hasExitCode, result.signal = child.exitCode, child.hasExitCode, child.signal
 			startNormalCleanup()
 		case <-readersChannel:
 			readersFinished = true

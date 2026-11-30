@@ -9,9 +9,10 @@ import (
 )
 
 // procStat is the part of /proc/<pid>/stat the liveness checks read: the state letter
-// (field 3) and the process group id (field 5).
+// (field 3), the parent's pid (field 4) and the process group id (field 5).
 type procStat struct {
 	state byte
+	ppid  int
 	pgrp  int
 }
 
@@ -37,11 +38,15 @@ func parseProcStat(stat string) (procStat, bool) {
 	if len(fields) < 3 || len(fields[0]) != 1 {
 		return procStat{}, false
 	}
+	ppid, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return procStat{}, false
+	}
 	pgrp, err := strconv.Atoi(fields[2])
 	if err != nil {
 		return procStat{}, false
 	}
-	return procStat{state: fields[0][0], pgrp: pgrp}, true
+	return procStat{state: fields[0][0], ppid: ppid, pgrp: pgrp}, true
 }
 
 // procStateDead reports a process that has exited and only waits to be reaped (Z), or is
