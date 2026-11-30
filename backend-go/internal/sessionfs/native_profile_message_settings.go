@@ -2,6 +2,7 @@ package sessionfs
 
 import (
 	"encoding/json"
+	"strings"
 )
 
 const (
@@ -23,10 +24,23 @@ const DefaultNativeAgentWaitMs int64 = 120_000
 // through when max_chain is not set: the caller and one profile it reaches.
 const DefaultProfileMessageMaxChain = 2
 
+// The queue_recovery values: what a server does at start with the messages that were still
+// queued for a busy target when it stopped (the durable profile_message queue).
+const (
+	// ProfileMessageQueueRecoveryRedispatch (default) queues them again, in their order, for
+	// their target; one whose deadline passed is dropped.
+	ProfileMessageQueueRecoveryRedispatch = "redispatch"
+	// ProfileMessageQueueRecoveryMarkRecoverable keeps them on disk, marked recoverable, and
+	// sends none.
+	ProfileMessageQueueRecoveryMarkRecoverable = "mark_recoverable"
+	// ProfileMessageQueueRecoveryOff deletes them.
+	ProfileMessageQueueRecoveryOff = "off"
+)
+
 // nativeProfileMessageKeys are the keys the section knows. deny_profiles and sessions (the
 // removed v1 keys) are refused before this list is looked at, so that they get their replacement
 // hint, not a generic unknown key.
-var nativeProfileMessageKeys = []string{"timeout_ms", "busy_wait_ms", "result_max_bytes", "context_trigger", "max_chain", "max_queued_per_profile", "default_wait_ms", "model_choice", "sandbox_choice", "wait_controls"}
+var nativeProfileMessageKeys = []string{"timeout_ms", "busy_wait_ms", "result_max_bytes", "context_trigger", "max_chain", "max_queued_per_profile", "default_wait_ms", "model_choice", "sandbox_choice", "wait_controls", "queue_recovery"}
 
 // NativeProfileMessageSettings holds the settings of native.profile_message. A nil
 // pointer in SessionConfig means the tool is not configured.
@@ -76,6 +90,10 @@ type NativeProfileMessageSettings struct {
 	// tools.native.async.waiting_conversation still has to allow the wait. Off, a delegated run has
 	// no wait control, as before the key existed.
 	WaitControls bool
+	// QueueRecovery (queue_recovery) is what a server does at start with this caller's messages
+	// that were queued for a busy target when the server stopped: one of the
+	// ProfileMessageQueueRecovery values, ProfileMessageQueueRecoveryRedispatch by default.
+	QueueRecovery string
 	// Caller is the calling session. Addresses are read by the grammar of message_address.go.
 	// Set by the session loader, never by a setting.
 	Caller MessageCaller `json:"-"`
@@ -197,7 +215,25 @@ func normalizeNativeProfileMessageSettings(setting map[string]json.RawMessage, s
 	if err != nil {
 		return nil, err
 	}
-	return &NativeProfileMessageSettings{Caller: caller, ModelChoice: modelChoice, WaitControls: waitControls, SandboxChoice: sandboxChoice, TimeoutMs: int(timeoutMS), DefaultWaitMs: defaultWaitMS, BusyWaitMs: int(busyWaitMS), MaxQueued: int(maxQueued), ResultMaxBytes: int(resultMaxBytes), MaxChain: int(maxChain), ContextTrigger: contextTrigger}, nil
+	queueRecovery, err := normalizeProfileMessageQueueRecovery(fields, settingPath, section)
+	if err != nil {
+		return nil, err
+	}
+	return &NativeProfileMessageSettings{Caller: caller, ModelChoice: modelChoice, WaitControls: waitControls, QueueRecovery: queueRecovery, SandboxChoice: sandboxChoice, TimeoutMs: int(timeoutMS), DefaultWaitMs: defaultWaitMS, BusyWaitMs: int(busyWaitMS), MaxQueued: int(maxQueued), ResultMaxBytes: int(resultMaxBytes), MaxChain: int(maxChain), ContextTrigger: contextTrigger}, nil
+}
+
+// normalizeProfileMessageQueueRecovery reads queue_recovery: absent or null is
+// ProfileMessageQueueRecoveryRedispatch; any other value than the three names is refused.
+func normalizeProfileMessageQueueRecovery(fields map[string]json.RawMessage, settingPath, section string) (string, error) {
+	raw, exists := fields["queue_recovery"]
+	if !exists || strings.TrimSpace(string(raw)) == "null" {
+		return ProfileMessageQueueRecoveryRedispatch, nil
+	}
+	var mode string
+	if json.Unmarshal(raw, &mode) != nil || (mode != ProfileMessageQueueRecoveryRedispatch && mode != ProfileMessageQueueRecoveryMarkRecoverable && mode != ProfileMessageQueueRecoveryOff) {
+		return "", configError("%s: %s.queue_recovery must be \"redispatch\", \"mark_recoverable\" or \"off\"", settingPath, section)
+	}
+	return mode, nil
 }
 
 // ProfileMessageTargets returns the session's profiles other than the caller's own, in session

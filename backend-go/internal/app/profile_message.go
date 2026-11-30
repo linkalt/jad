@@ -176,6 +176,7 @@ func (m profileMessenger) Prepare(ctx context.Context, request native.ProfileMes
 	}
 	if bound, ok := resolved.Runner.(boundRunner); ok {
 		plan.targetMessages = bound.config.MessagesPath
+		plan.targetStorage = bound.config.StoragePaths.ToolStorage
 	}
 	var callerSandbox *sessionfs.SandboxSettings
 	if request.Environment != nil {
@@ -193,7 +194,9 @@ func (m profileMessenger) Prepare(ctx context.Context, request native.ProfileMes
 			return nil, profileSandboxError(err)
 		}
 		plan.confine = targetConfiner(callerSandbox, request.CallerPlace, request.Sandbox, foreign)
+		plan.confinement = &persistedSandboxConfinement{CallerSandbox: callerSandbox, CallerPlace: request.CallerPlace, Choice: request.Sandbox, OtherWorkspace: foreign}
 	}
+	plan.contextTrigger = request.ContextTrigger
 	plan.beforeRun = m.contextStep(plan, request.ContextTrigger)
 	return plan, nil
 }

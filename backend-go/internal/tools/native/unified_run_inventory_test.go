@@ -47,6 +47,7 @@ var runAdmissionInventory = []runInventoryField{
 	{"limit", "admission"},
 	{"maxQueued", "admission"},
 	{"queueWait", "admission"}, // T-104 AGENT-06: max_queue_wait_ms, read when a queued run waits for its slot
+	{"lineage", "registry"},    // T-104 CORE-11: the starting call's run lineage, kept on the run's node
 }
 
 var subagentStartInventory = []runInventoryField{

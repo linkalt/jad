@@ -75,6 +75,13 @@ type subagentManifest struct {
 	// Server is the process that last wrote the manifest. A manifest without it comes
 	// from a version that did not record one and is treated as owned by no live server.
 	Server *serverIdentity `json:"server,omitempty"`
+	// Depth is the run's AgentDepth (1 for a top-level sub-agent) and ChainDepth the depth
+	// across both kinds of run its calls had (ExecutionContext.ChainDepth), which max_depth is
+	// checked on; Lineage is the run lineage of the call that started it. Absent in a manifest
+	// written before they existed.
+	Depth      int      `json:"depth,omitempty"`
+	ChainDepth int      `json:"chain_depth,omitempty"`
+	Lineage    []string `json:"lineage,omitempty"`
 }
 
 // subagentStore keeps one manifest file per run. Writes are best effort: a run goes on

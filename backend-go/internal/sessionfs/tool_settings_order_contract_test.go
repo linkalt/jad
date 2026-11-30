@@ -75,7 +75,7 @@ var contractPeelOrder = []contractPeelStep{
 	{
 		namespace: "native",
 		name:      "profile_message",
-		wantErr:   "tools.native.profile_message.unknown_setting_key is not supported; supported keys are busy_wait_ms, context_trigger, default_wait_ms, max_chain, max_queued_per_profile, model_choice, result_max_bytes, sandbox_choice, timeout_ms, wait_controls",
+		wantErr:   "tools.native.profile_message.unknown_setting_key is not supported; supported keys are busy_wait_ms, context_trigger, default_wait_ms, max_chain, max_queued_per_profile, model_choice, queue_recovery, result_max_bytes, sandbox_choice, timeout_ms, wait_controls",
 	},
 	{
 		namespace: "native",

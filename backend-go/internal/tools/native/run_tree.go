@@ -96,6 +96,11 @@ type RunReservation struct {
 	// can widen it). MaxPerSession is checked on the count of Session.
 	MaxPerRoot    int
 	MaxPerSession int
+	// Depth is the new run's depth across both kinds of run (ExecutionContext.ChainDepth of its
+	// calls) and Lineage the run lineage of the call that starts it (RunLineageOf). The node only
+	// keeps them, for a run that is put back after a restart and for listings; no cap reads them.
+	Depth   int
+	Lineage []string
 }
 
 // RunNode is one live run of the tree. Release takes it out once.
@@ -110,6 +115,9 @@ type RunNode struct {
 	ended, released bool
 	// rootCap is the max_runs_per_root ceiling the node's own nested starts are bounded by.
 	rootCap int
+	// depth and lineage are RunReservation's Depth and Lineage, fixed at Reserve.
+	depth   int
+	lineage []string
 }
 
 // RunNodeInfo is a copy of a node, for checks and listings.
@@ -118,6 +126,8 @@ type RunNodeInfo struct {
 	Kind                      RunNodeKind
 	State                     RunNodeState
 	RootCap                   int
+	Depth                     int
+	Lineage                   []string
 }
 
 // narrowCap is the lower of two caps where zero is none.
@@ -143,7 +153,7 @@ func (t *RunTree) Reserve(r RunReservation) (*RunNode, error) {
 		t.nodes, t.below, t.bySession = map[string]*RunNode{}, map[string]int{}, map[string]int{}
 	}
 	t.seq++
-	node := &RunNode{tree: t, seq: t.seq, id: "run_" + strconv.FormatUint(t.seq, 10), parent: r.Parent, sess: r.Session, kind: r.Kind, state: r.State}
+	node := &RunNode{tree: t, seq: t.seq, id: "run_" + strconv.FormatUint(t.seq, 10), parent: r.Parent, sess: r.Session, kind: r.Kind, state: r.State, depth: r.Depth, lineage: slices.Clone(r.Lineage)}
 	if r.Parent == "" {
 		node.root, node.rootCap = node.id, max(r.MaxPerRoot, 0)
 	} else {
@@ -168,6 +178,22 @@ func (n *RunNode) ID() string {
 		return ""
 	}
 	return n.id
+}
+
+// Depth is the run's depth across both kinds of run, as reserved (RunReservation.Depth); zero for nil.
+func (n *RunNode) Depth() int {
+	if n == nil {
+		return 0
+	}
+	return n.depth
+}
+
+// Lineage is a copy of the run lineage the node was reserved with (RunReservation.Lineage).
+func (n *RunNode) Lineage() []string {
+	if n == nil {
+		return nil
+	}
+	return slices.Clone(n.lineage)
 }
 
 // SetState records where the node's run stands; an ended node stays ended.
@@ -235,7 +261,7 @@ func (t *RunTree) Nodes() []RunNodeInfo {
 	slices.SortFunc(nodes, func(a, b *RunNode) int { return cmp.Compare(a.seq, b.seq) })
 	infos := make([]RunNodeInfo, len(nodes))
 	for i, n := range nodes {
-		infos[i] = RunNodeInfo{ID: n.id, Parent: n.parent, Root: n.root, Session: n.sess, Kind: n.kind, State: n.state, RootCap: n.rootCap}
+		infos[i] = RunNodeInfo{ID: n.id, Parent: n.parent, Root: n.root, Session: n.sess, Kind: n.kind, State: n.state, RootCap: n.rootCap, Depth: n.depth, Lineage: slices.Clone(n.lineage)}
 	}
 	return infos
 }

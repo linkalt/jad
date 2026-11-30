@@ -35,6 +35,9 @@ type runAdmission struct {
 	// queueWait is the longest a queued top-level run waits for its slot (max_queue_wait_ms);
 	// zero waits without a limit.
 	queueWait time.Duration
+	// lineage is the run lineage of the starting call (subagentStart.lineage), kept on the run's
+	// node; empty for a remote start.
+	lineage []string
 }
 
 // admissionFor is the admission of a start from a call with execution under the tool's settings.
@@ -93,7 +96,7 @@ func (m *SubagentManager) admitLocked(a runAdmission, local bool) (holdsSlot boo
 	if local {
 		kind, state = RunNodeSubagent, RunNodeQueued
 	}
-	reservation := RunReservation{Parent: a.parent, Session: a.session, Kind: kind, State: state, MaxPerRoot: a.maxPerRoot, MaxPerSession: a.maxPerSession}
+	reservation := RunReservation{Parent: a.parent, Session: a.session, Kind: kind, State: state, MaxPerRoot: a.maxPerRoot, MaxPerSession: a.maxPerSession, Depth: a.runDepth() + 1, Lineage: a.lineage}
 	if node, err = m.tree.Reserve(reservation); err != nil {
 		return false, nil, err
 	}

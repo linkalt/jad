@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"jad/backend-go/internal/asyncmgr"
 	"jad/backend-go/internal/httpapi"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools/native"
@@ -25,7 +27,18 @@ type profileQueueSet struct {
 	// cannot go on until profile to answers. Only a call that waits is an edge; a handle
 	// nobody blocks on is not.
 	edges map[waitEdge]int
+	// shutdown is set once the server begins to close (BeginShutdown): a queued message that ends
+	// from then on keeps its record in the durable queue for the next start.
+	shutdown atomic.Bool
+	// seq orders the durable queue records this process writes (persistedQueuedProfileMessage.Seq).
+	seq atomic.Uint64
 }
+
+// BeginShutdown marks that the server is closing: the messages still queued are stopped by the
+// close, and each keeps its durable record (profileMessageRun.forgetQueued) instead of losing it.
+func (s *profileQueueSet) BeginShutdown() { s.shutdown.Store(true) }
+
+func (s *profileQueueSet) isShuttingDown() bool { return s.shutdown.Load() }
 
 type waitEdge struct{ from, to string }
 
@@ -233,6 +246,20 @@ type profileMessagePlan struct {
 	// foreign is a target in another workspace: its transcript is shown to the caller by name,
 	// not by path.
 	foreign bool
+	// contextTrigger is the caller's context_trigger that beforeRun carries out, and confinement
+	// what confine closes over (nil for a message not confined): the durable queue keeps them, so
+	// planFromRecord builds both closures again.
+	contextTrigger sessionfs.ProfileMessageContextTrigger
+	confinement    *persistedSandboxConfinement
+	// targetStorage is the target's tool storage, whose durable queue keeps the message while it
+	// waits; empty for a target without one, whose queued messages are kept in memory only.
+	targetStorage string
+	// handleID, asyncDir and owner bind the message to the async handle (pm_...) that carries
+	// it, its host's folder and owner; empty when no handle does. The durable record keeps them.
+	handleID, asyncDir, owner string
+	// recordID is the durable record a rebuilt message came from (planFromRecord): its run
+	// takes that record over, so it is rewritten while the message waits and deleted when it ends.
+	recordID string
 }
 
 // TranscriptLabels implements native.ProfileTranscriptLabels for a target of another
@@ -337,10 +364,12 @@ func (p *profileMessagePlan) Start(ctx context.Context) (native.ProfileMessageRu
 			return nil, err
 		}
 		r.queued = true
+		r.queuedAt, r.queueSeq = time.Now(), set.seq.Add(1)
 		q.waiting = append(q.waiting, r)
 		set.mu.Unlock()
 		q.try.Unlock()
 		set.release(p.key, q)
+		r.persistQueued()
 		r.beginQueued()
 		handed = true
 		return r, nil
@@ -371,10 +400,12 @@ func (p *profileMessagePlan) Start(ctx context.Context) (native.ProfileMessageRu
 			return nil, native.ErrProfileCycle
 		}
 		r.queued = true
+		r.queuedAt, r.queueSeq = time.Now(), set.seq.Add(1)
 		q.pumping = true
 		q.waiting = append(q.waiting, r)
 		set.mu.Unlock()
 		q.try.Unlock()
+		r.persistQueued()
 		r.beginQueued()
 		go set.pump(p.key, q)
 		handed = true
@@ -403,7 +434,7 @@ func (r *profileMessageRun) reserveNode() error {
 	p := r.plan
 	node, err := p.resolver.runTree.Reserve(native.RunReservation{
 		Parent: p.parentNode, Session: p.key, Kind: native.RunNodeProfileMessage, State: native.RunNodeQueued,
-		MaxPerRoot: p.maxPerRoot, MaxPerSession: p.maxPerSession,
+		MaxPerRoot: p.maxPerRoot, MaxPerSession: p.maxPerSession, Depth: p.depth, Lineage: p.lineage,
 	})
 	if err != nil {
 		return err
@@ -498,6 +529,19 @@ type profileMessageRun struct {
 	// if one started, released the transcript, and then stays an ended parent while work that run
 	// left goes (endNode).
 	node *native.RunNode
+
+	// recordMu guards the message's record in its target's durable queue (persistQueued,
+	// forgetQueued) and is held across that record's file work; no other lock is taken under it,
+	// and it is never taken under mu or the queue set's lock. recordID names the record,
+	// recordSaved says it is on disk, recordDone that the message left the queue, after which
+	// nothing writes the record again.
+	recordMu                sync.Mutex
+	recordID                string
+	recordSaved, recordDone bool
+	// queuedAt and queueSeq are taken under the queue set's lock as the message joins its line, so
+	// the durable records list in the line's order (persistedQueuedProfileMessage QueuedAt, Seq).
+	queuedAt time.Time
+	queueSeq uint64
 }
 
 func newProfileMessageRun(plan *profileMessagePlan) *profileMessageRun {
@@ -511,6 +555,8 @@ func newProfileMessageRun(plan *profileMessagePlan) *profileMessageRun {
 		r.ctx, r.cancel = context.WithCancel(context.Background())
 	}
 	r.startCtx, r.startCancel = context.WithCancel(r.ctx)
+	// A rebuilt message owns the record it came from: it is on disk until the message leaves.
+	r.recordID, r.recordSaved = plan.recordID, plan.recordID != ""
 	return r
 }
 
@@ -744,6 +790,8 @@ func (r *profileMessageRun) attach(run *httpapi.ProfileRun) {
 		r.queueTimer.Stop()
 	}
 	r.mu.Unlock()
+	// Its run has started: the message is no longer queued, and a restart does not send it again.
+	r.forgetQueued(false)
 	r.node.SetState(native.RunNodeRunning)
 	close(r.startedC)
 	if r.ctx.Err() != nil {
@@ -822,7 +870,11 @@ func (r *profileMessageRun) finish(outcome native.ProfileMessageOutcome) {
 	// A message no target run holds, and whose start is not on its way, is over: its node goes
 	// now. Otherwise the end of that run or start releases it (attach, pump).
 	ended := r.run == nil && !r.starting
+	// A queued message the server's close stopped keeps its durable record for the next start; one
+	// its caller stopped, that timed out, whose queue wait passed or whose start failed loses it.
+	shutdown := r.stopReason == asyncmgr.ReasonShutdown
 	r.mu.Unlock()
+	r.forgetQueued(shutdown || (r.plan.resolver != nil && r.plan.resolver.profileQueues.isShuttingDown()))
 	if ended {
 		r.releaseNode()
 	}
@@ -832,4 +884,92 @@ func (r *profileMessageRun) finish(outcome native.ProfileMessageOutcome) {
 	}
 	r.startCancel()
 	r.cancel()
+}
+
+// persistQueued writes the queued message into its target's durable queue, so that a server that
+// stops before the message starts finds it at its next start. It is best effort, as the sub-agent
+// manifests are: a failure is logged and the message waits in memory only. A message that has
+// left the queue meanwhile (forgetQueued) is not written.
+func (r *profileMessageRun) persistQueued() {
+	p := r.plan
+	store := newProfileMessageQueueStore(p.targetStorage)
+	if store == nil || p.resolver == nil {
+		return
+	}
+	r.recordMu.Lock()
+	defer r.recordMu.Unlock()
+	if r.recordDone {
+		return
+	}
+	if r.recordID == "" {
+		id, err := newQueuedProfileMessageID()
+		if err != nil {
+			r.warnQueued("name a queued profile message", err)
+			return
+		}
+		r.recordID = id
+	}
+	if err := store.Save(r.queuedRecord()); err != nil {
+		r.warnQueued("keep a queued profile message", err)
+		return
+	}
+	r.recordSaved = true
+}
+
+// forgetQueued marks that the message left its target's queue, and deletes its durable record
+// unless keep is set (the server's close stopped it). It runs once; later calls do nothing.
+func (r *profileMessageRun) forgetQueued(keep bool) {
+	r.recordMu.Lock()
+	defer r.recordMu.Unlock()
+	if r.recordDone {
+		return
+	}
+	r.recordDone = true
+	if !r.recordSaved || keep {
+		return
+	}
+	store := newProfileMessageQueueStore(r.plan.targetStorage)
+	if store == nil {
+		return
+	}
+	if err := store.Delete(r.recordID); err != nil {
+		r.warnQueued("delete a queued profile message", err)
+	}
+}
+
+// queuedRecord is the message's durable record; the caller holds recordMu.
+func (r *profileMessageRun) queuedRecord() persistedQueuedProfileMessage {
+	p := r.plan
+	queuedAt, seq := r.queuedAt, r.queueSeq
+	var deadline time.Time
+	if d, ok := r.ctx.Deadline(); ok {
+		deadline = d
+	}
+	if p.queueWait > 0 {
+		if wait := queuedAt.Add(p.queueWait); deadline.IsZero() || wait.Before(deadline) {
+			deadline = wait
+		}
+	}
+	return persistedQueuedProfileMessage{
+		Version: persistedQueuedProfileMessageVersion, ID: r.recordID, Seq: seq,
+		HandleID: p.handleID, AsyncDir: p.asyncDir, Owner: p.owner,
+		TargetKey: p.key, TargetStorage: p.targetStorage, Reference: p.reference, Target: p.target,
+		Caller: p.caller, CallerRef: p.callerRef, Chain: slices.Clone(p.chain),
+		Message: p.message, Model: p.model, Timeout: p.timeout, QueueWait: p.queueWait,
+		QueuedAt: queuedAt, Deadline: deadline, MaxQueued: p.maxQueued, Hops: p.hops, Depth: p.depth,
+		MaxPerRoot: p.maxPerRoot, MaxPerSession: p.maxPerSession, WaitControls: p.waitControls,
+		Deny: slices.Clone(p.deny), ModelKeys: slices.Clone(p.modelKeys), Lineage: slices.Clone(p.lineage),
+		LineageKey: r.lineageKey, Foreign: p.foreign, ContextTrigger: p.contextTrigger,
+		Confined: p.confine != nil, Confinement: p.confinement,
+		TargetMessages: p.targetMessages, CallerMessages: p.callerMessages,
+	}
+}
+
+func (r *profileMessageRun) warnQueued(what string, err error) {
+	if r.plan.resolver == nil {
+		return
+	}
+	if logger := r.plan.resolver.logger; logger != nil {
+		logger.Warn(what, "session", r.plan.reference, "profile", r.plan.target, "record", r.recordID, "error", err)
+	}
 }

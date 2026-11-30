@@ -401,6 +401,9 @@ type subagentRun struct {
 	// lineageKey is the run's own key in the lineage of what it starts (NewRunLineageKey), unique
 	// in the process; it is what the run's stop cascades. Empty for a run loaded from disk.
 	lineageKey string
+	// depth is the run's AgentDepth (1 for a top-level sub-agent) and chainDepth the ChainDepth
+	// of its calls, its depth across both kinds of run; the manifest records both.
+	depth, chainDepth int
 	// callID is the parent's tool call that started the run (SubagentRequest.CallID); it
 	// names the child's transcript folder and is how a reader finds the run of a call.
 	callID    string
@@ -638,6 +641,7 @@ func (r *subagentRun) manifest() subagentManifest {
 		Tags: append([]string(nil), r.tags...), Version: subagentManifestVersion, ID: r.id, Owner: r.owner, Session: r.session, Root: r.root, Agent: r.agent, Task: r.task,
 		TimeoutMS: r.timeoutMS, State: r.state, Reason: r.reason, StartedAt: r.startedAt, EndedAt: r.endedAt,
 		Rounds: r.result.Rounds, Tokens: r.result.Tokens, Dir: r.dir, Cut: r.cut, Changes: r.changes, Files: append([]subagentFileChange(nil), r.files...), FilesOmitted: r.filesOmitted, Tracked: r.tracked, Worktree: r.worktreeCopy(), MCPProcesses: append([]mcpProcess(nil), r.mcpProcesses...), Sandbox: r.sandbox, Config: r.config, ResumedFrom: r.resumedFrom, ResumedConfig: r.resumedConfig, Caller: r.caller,
+		Depth: r.depth, ChainDepth: r.chainDepth, Lineage: append([]string(nil), r.lineage...),
 	}
 }
 
@@ -657,6 +661,9 @@ func restoredSubagentRun(manifest subagentManifest, store *subagentStore) *subag
 		dir: manifest.Dir, result: SubagentResult{Rounds: manifest.Rounds, Tokens: manifest.Tokens},
 		store: store, restored: true, config: manifest.Config, resumedFrom: manifest.ResumedFrom, sandbox: manifest.Sandbox, resumedConfig: manifest.ResumedConfig, caller: manifest.Caller,
 		configNote: configNoteFor(resumeStart{from: manifest.ResumedFrom, config: manifest.ResumedConfig}, manifest.Config),
+		// The depths are kept for what reads the run; its lineage is not restored, so no stop
+		// cascade (CancelUnmanagedLineage) matches a run that is not going.
+		depth: manifest.Depth, chainDepth: manifest.ChainDepth,
 	}
 }
 
@@ -878,6 +885,7 @@ func (m *SubagentManager) start(spec subagentStart) (*subagentRun, error) {
 		return nil, err
 	}
 	admission := spec.admission
+	admission.lineage = spec.lineage
 	root := admission.rootRun
 	if root == "" {
 		root = id
@@ -935,6 +943,8 @@ func (m *SubagentManager) start(spec subagentStart) (*subagentRun, error) {
 		node:          node,
 		lineage:       spec.lineage,
 		lineageKey:    lineageKey,
+		depth:         admission.depth + 1,
+		chainDepth:    admission.runDepth() + 1,
 		callID:        spec.request.CallID,
 		agent:         spec.request.Agent.Name,
 		task:          subagentTaskPreview(spec.request.Task),
@@ -965,8 +975,8 @@ func (m *SubagentManager) start(spec subagentStart) (*subagentRun, error) {
 	// its own and the run's end can stop them.
 	spec.request.Seed = spec.seed
 	spec.request.Execution.ProcessOwner = id
-	spec.request.Execution.AgentDepth = admission.depth + 1
-	spec.request.Execution.ChainDepth = admission.runDepth() + 1
+	spec.request.Execution.AgentDepth = run.depth
+	spec.request.Execution.ChainDepth = run.chainDepth
 	spec.request.Execution.RootRun = root
 	spec.request.Execution.RunNode = node.ID()
 	spec.request.Execution.ProcessAsync = spec.asyncHost != nil && spec.childAsync
