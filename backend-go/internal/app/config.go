@@ -4,6 +4,7 @@ package app
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"jad/backend-go/internal/contentlibrary"
 	"jad/backend-go/internal/httpapi"
 	"jad/backend-go/internal/logging"
+	"jad/backend-go/internal/remote"
 	"jad/backend-go/internal/sessionfs"
 )
 
@@ -199,17 +201,47 @@ func listensOnEveryInterface(host string) bool {
 
 var listenHostNumericLabel = regexp.MustCompile(`^(?:[0-9]+|0[xX][0-9A-Fa-f]*)$`)
 
-// checkRemoteListenHost refuses a wildcard listen address when the remote API answers on the
-// TCP listener: the bearer token of every remote would then answer on every interface of the
-// machine, in clear text. A listen_unix server never does, so any host is fine there. The
-// default host is loopback; reaching the API from another machine means naming one address, the
-// VPN address, in server.host or HOST.
+// checkRemoteListenHost applies CheckRemoteListenHost to the loaded host and remote API.
 func (c Config) checkRemoteListenHost() error {
-	if !c.RemoteAPI.Enabled || c.RemoteAPI.ListenUnix != "" {
+	return CheckRemoteListenHost(c.Host, c.RemoteAPI)
+}
+
+// CheckRemoteListenHost refuses a listen address the remote API must not answer on when it
+// shares the TCP listener (enabled, no listen_unix): the bearer token of every remote travels
+// in clear text there. A wildcard host is always refused, allow_insecure_tcp or not, because it
+// would answer on every interface of the machine. A host that is not loopback is refused unless
+// server.remote_api.allow_insecure_tcp is true, the operator's statement that a VPN or tunnel
+// protects that address. A listen_unix server never answers on TCP, so any host is fine there.
+// The default host is loopback.
+func CheckRemoteListenHost(host string, remoteAPI sessionfs.RemoteAPISettings) error {
+	if !remoteAPI.Enabled || remoteAPI.ListenUnix != "" {
 		return nil
 	}
-	if listensOnEveryInterface(c.Host) {
-		return fmt.Errorf("server.host must name the one address the remote API is reached at, the default 127.0.0.1 or the VPN address, when server.remote_api is enabled: a wildcard would answer on every interface, and the bearer token travels in clear text")
+	if listensOnEveryInterface(host) {
+		return fmt.Errorf("server.host must name the one address the remote API is reached at, the default 127.0.0.1 or the VPN address, when server.remote_api is enabled: a wildcard would answer on every interface, and the bearer token travels in clear text (server.remote_api.allow_insecure_tcp does not lift this)")
+	}
+	if !remoteAPI.AllowInsecureTCP && !remote.IsLoopbackHost(strings.TrimSpace(host)) {
+		return fmt.Errorf("server.host %q is not a loopback address, and the remote API on the TCP listener sends the bearer token in clear text: listen on 127.0.0.1 or ::1, serve server.remote_api.listen_unix instead, or set server.remote_api.allow_insecure_tcp: true when a VPN or tunnel protects that address", strings.TrimSpace(host))
+	}
+	return nil
+}
+
+// CheckBoundRemoteListener re-checks, once the main listener is bound, the address it really
+// got: a hostname that passed CheckRemoteListenHost (it is a name, not a spelling) may resolve
+// to a non-loopback interface. With the remote API on the TCP listener and no
+// allow_insecure_tcp, the bound address must be loopback; anything else is refused, so the
+// caller closes the listener before it serves a cleartext token route there.
+func CheckBoundRemoteListener(config Config, addr net.Addr) error {
+	if !config.RemoteAPI.Enabled || config.RemoteAPI.ListenUnix != "" || config.RemoteAPI.AllowInsecureTCP {
+		return nil
+	}
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("server.remote_api: the bound listener %v is not a TCP address; refusing to serve the remote API on it", addr)
+	}
+	ip, ok := netip.AddrFromSlice(tcp.IP)
+	if !ok || !ip.WithZone("").Unmap().IsLoopback() {
+		return fmt.Errorf("server.host %q resolved to %s, which is not a loopback address, and the remote API on the TCP listener sends the bearer token in clear text: listen on 127.0.0.1 or ::1, serve server.remote_api.listen_unix instead, or set server.remote_api.allow_insecure_tcp: true when a VPN or tunnel protects that address", config.Host, tcp.IP)
 	}
 	return nil
 }

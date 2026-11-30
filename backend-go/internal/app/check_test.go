@@ -395,3 +395,56 @@ func TestCheckFilesNotesUnrecognizedSandboxTools(t *testing.T) {
 		t.Fatalf("output = %q", out)
 	}
 }
+
+// jad check reports each place the operator opted into a cleartext network path (allow_insecure_tcp) as a
+// warning, and nothing for a loopback address, a unix socket, a listen_unix server or an unset opt-in.
+func TestCheckRemoteTransportWarningsNameTheOptedInCleartextPaths(t *testing.T) {
+	remotes := t.TempDir()
+	bindings := map[string]string{
+		"vpn-box":    `{"schema_version":1,"kind":"remote","remote":{"url":"http://10.8.0.2:8787","workspace":"demo","allow_insecure_tcp":true}}`,
+		"local-box":  `{"schema_version":1,"kind":"remote","remote":{"url":"http://127.0.0.1:8787","workspace":"demo","allow_insecure_tcp":true}}`,
+		"socket-box": `{"schema_version":1,"kind":"remote","remote":{"url":"unix:///run/jad/remote.sock","workspace":"demo","allow_insecure_tcp":true}}`,
+		"bad-box":    `{"schema_version":1,"kind":"remote","remote":{"url":"http://10.8.0.3:8787","workspace":"demo"}}`,
+	}
+	for name, body := range bindings {
+		if err := os.WriteFile(filepath.Join(remotes, name+".json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roots := []sessionfs.Root{{Layout: &sessionfs.Layout{Workspace: t.TempDir(), Remotes: remotes}}}
+	warn := func(server sessionfs.ServerSettings) string {
+		var out strings.Builder
+		CheckRemoteTransportWarnings(roots, server, &out)
+		return out.String()
+	}
+	text := warn(sessionfs.ServerSettings{Host: "127.0.0.1"})
+	if !strings.Contains(text, "warning: remote binding vpn-box reaches http://10.8.0.2:8787 over plain http") {
+		t.Errorf("no warning for the non-loopback binding:\n%s", text)
+	}
+	for _, quiet := range []string{"local-box", "socket-box", "bad-box", "server.remote_api"} {
+		if strings.Contains(text, quiet) {
+			t.Errorf("unexpected warning naming %s:\n%s", quiet, text)
+		}
+	}
+	api := func(host string, enabled, optIn bool, listenUnix string) sessionfs.ServerSettings {
+		return sessionfs.ServerSettings{Host: host, RemoteAPI: sessionfs.RemoteAPISettings{Enabled: enabled, AllowInsecureTCP: optIn, ListenUnix: listenUnix}}
+	}
+	if text := warn(api("10.8.0.2", true, true, "")); !strings.Contains(text, "warning: server.remote_api answers on 10.8.0.2 over plain http") {
+		t.Errorf("no warning for the server:\n%s", text)
+	}
+	for name, server := range map[string]sessionfs.ServerSettings{
+		"loopback host":   api("127.0.0.1", true, true, ""),
+		"no opt-in":       api("10.8.0.2", true, false, ""),
+		"remote api off":  api("10.8.0.2", false, true, ""),
+		"listen_unix set": api("10.8.0.2", true, true, "/run/jad/remote.sock"),
+	} {
+		if strings.Contains(warn(server), "server.remote_api answers") {
+			t.Errorf("%s: unexpected server warning", name)
+		}
+	}
+	var none strings.Builder
+	CheckRemoteTransportWarnings(nil, sessionfs.ServerSettings{}, &none)
+	if none.Len() != 0 {
+		t.Errorf("no roots: %q", none.String())
+	}
+}

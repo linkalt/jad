@@ -85,3 +85,28 @@ func TestRemoteAPIRefusesTheRemovedTLSSettingsByName(t *testing.T) {
 		}
 	}
 }
+
+// SEC-17: allow_insecure_tcp is a boolean, false unless the operator writes true; a string, a
+// number or a list is refused by name, and null is the default.
+func TestRemoteAPIAllowInsecureTCPIsABoolean(t *testing.T) {
+	got, err := remoteAPI(t, `{"enabled":true,"tokens_file":"t.json"}`)
+	if err != nil || got.AllowInsecureTCP {
+		t.Fatalf("default: %+v %v", got, err)
+	}
+	for body, want := range map[string]bool{
+		`{"enabled":true,"tokens_file":"t.json","allow_insecure_tcp":true}`:  true,
+		`{"enabled":true,"tokens_file":"t.json","allow_insecure_tcp":false}`: false,
+		`{"enabled":true,"tokens_file":"t.json","allow_insecure_tcp":null}`:  false,
+	} {
+		got, err := remoteAPI(t, body)
+		if err != nil || got.AllowInsecureTCP != want {
+			t.Errorf("%s: %+v %v, want %v", body, got, err, want)
+		}
+	}
+	for _, value := range []string{`"true"`, `1`, `0`, `[]`, `{}`} {
+		_, err := remoteAPI(t, `{"enabled":true,"tokens_file":"t.json","allow_insecure_tcp":`+value+`}`)
+		if err == nil || !strings.Contains(err.Error(), "server.remote_api.allow_insecure_tcp must be a boolean") {
+			t.Errorf("value %s: %v", value, err)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -148,8 +149,21 @@ func TestLoadConfigRefusesAWildcardHostForTheRemoteAPI(t *testing.T) {
 	for _, host := range []string{"*", "-bad", "trailing-", "a..b", "host:8787", "http://x"} {
 		refused(host, tcpOnly)
 	}
-	for _, host := range []string{"127.0.0.1", "::1", "10.8.0.2", "localhost", "jad.vpn.example", "fe80::1%eth0", "host1", "1host", "10.example"} {
+	for _, host := range []string{"127.0.0.1", "::1", "localhost", "[::1]", "foo.localhost", "LOCALHOST"} {
 		accepted(host, tcpOnly)
+	}
+	// A name or address that is not loopback needs allow_insecure_tcp: the operator's word that a
+	// VPN or tunnel protects it. A wildcard stays refused with it, and listen_unix needs neither.
+	tcpInsecure := `{"session_roots":[],"server":{"remote_api":{"enabled":true,"tokens_file":"tokens.json","allow_insecure_tcp":true}}}`
+	for _, host := range []string{"10.8.0.2", "jad.vpn.example", "fe80::1%eth0", "host1", "1host", "10.example"} {
+		writeSetting(tcpOnly)
+		if _, err := load(host); err == nil || !strings.Contains(err.Error(), "allow_insecure_tcp") || !strings.Contains(err.Error(), "not a loopback address") {
+			t.Errorf("host %q without allow_insecure_tcp: %v", host, err)
+		}
+		accepted(host, tcpInsecure)
+	}
+	for _, host := range wildcards {
+		refused(host, tcpInsecure)
 	}
 	// With listen_unix set the socket is the only listener, so any host is fine.
 	for _, host := range wildcards {
@@ -229,4 +243,60 @@ func writeWorkspaceSetting(t *testing.T, dir, text string) string {
 		}
 	}
 	return global
+}
+
+func TestCheckRemoteListenHostKeepsAWildcardRefusedEvenWithTheOptIn(t *testing.T) {
+	api := func(optIn bool, listenUnix string) sessionfs.RemoteAPISettings {
+		return sessionfs.RemoteAPISettings{Enabled: true, AllowInsecureTCP: optIn, ListenUnix: listenUnix}
+	}
+	for _, host := range []string{"0.0.0.0", "::", ""} {
+		if err := CheckRemoteListenHost(host, api(true, "")); err == nil || !strings.Contains(err.Error(), "server.host must name the one address") {
+			t.Errorf("wildcard %q with the opt-in: %v", host, err)
+		}
+	}
+	if err := CheckRemoteListenHost("10.8.0.2", api(false, "")); err == nil || !strings.Contains(err.Error(), "allow_insecure_tcp") {
+		t.Errorf("non-loopback without the opt-in: %v", err)
+	}
+	if err := CheckRemoteListenHost("10.8.0.2", api(true, "")); err != nil {
+		t.Errorf("non-loopback with the opt-in: %v", err)
+	}
+	if err := CheckRemoteListenHost("10.8.0.2", sessionfs.RemoteAPISettings{}); err != nil {
+		t.Errorf("remote API off: %v", err)
+	}
+	if err := CheckRemoteListenHost("0.0.0.0", api(false, "/run/jad/remote.sock")); err != nil {
+		t.Errorf("socket-only: %v", err)
+	}
+}
+
+func TestCheckBoundRemoteListenerRefusesANonLoopbackAddressWithoutTheOptIn(t *testing.T) {
+	tcp := func(ip string) net.Addr { return &net.TCPAddr{IP: net.ParseIP(ip), Port: 8787} }
+	config := func(enabled, optIn bool, listenUnix string) Config {
+		return Config{Host: "jad.vpn.example", RemoteAPI: sessionfs.RemoteAPISettings{Enabled: enabled, AllowInsecureTCP: optIn, ListenUnix: listenUnix}}
+	}
+	for _, ip := range []string{"127.0.0.1", "127.8.9.10", "::1", "::ffff:127.0.0.1"} {
+		if err := CheckBoundRemoteListener(config(true, false, ""), tcp(ip)); err != nil {
+			t.Errorf("loopback %s: %v", ip, err)
+		}
+	}
+	for _, ip := range []string{"10.8.0.2", "192.0.2.7", "0.0.0.0", "::", "fe80::1"} {
+		err := CheckBoundRemoteListener(config(true, false, ""), tcp(ip))
+		if err == nil || !strings.Contains(err.Error(), "allow_insecure_tcp") || !strings.Contains(err.Error(), "jad.vpn.example") {
+			t.Errorf("non-loopback %s: %v", ip, err)
+		}
+		if err := CheckBoundRemoteListener(config(true, true, ""), tcp(ip)); err != nil {
+			t.Errorf("non-loopback %s with the opt-in: %v", ip, err)
+		}
+		if err := CheckBoundRemoteListener(config(false, false, ""), tcp(ip)); err != nil {
+			t.Errorf("non-loopback %s with the remote API off: %v", ip, err)
+		}
+		if err := CheckBoundRemoteListener(config(true, false, "/run/jad/remote.sock"), tcp(ip)); err != nil {
+			t.Errorf("non-loopback %s with listen_unix: %v", ip, err)
+		}
+	}
+	if err := CheckBoundRemoteListener(config(true, false, ""), &net.UnixAddr{Name: "/tmp/x.sock", Net: "unix"}); err == nil {
+		t.Error("a non-TCP address must be refused")
+	}
+	if err := CheckBoundRemoteListener(config(true, false, ""), &net.TCPAddr{Port: 1}); err == nil {
+		t.Error("a TCP address with no IP must be refused")
+	}
 }

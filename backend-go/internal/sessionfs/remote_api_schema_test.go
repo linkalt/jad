@@ -46,3 +46,73 @@ func TestRemoteAPIListenUnixModeSchemaMatchesTheLoader(t *testing.T) {
 		}
 	}
 }
+
+// The schema and the loader take the same remote_api keys: every key of the loader is a schema
+// property and the reverse, and allow_insecure_tcp is a boolean in both.
+func TestRemoteAPISchemaAgreesWithTheLoaderOnAllowInsecureTCP(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "schemes", "settings", "root-setting.schema.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema struct {
+		Properties struct {
+			Server struct {
+				Properties struct {
+					RemoteAPI struct {
+						Properties map[string]struct {
+							Type    string `json:"type"`
+							Default any    `json:"default"`
+						} `json:"properties"`
+					} `json:"remote_api"`
+				} `json:"properties"`
+			} `json:"server"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &schema); err != nil {
+		t.Fatal(err)
+	}
+	properties := schema.Properties.Server.Properties.RemoteAPI.Properties
+	for _, key := range remoteAPIKeys {
+		if _, ok := properties[key]; !ok {
+			t.Errorf("the loader reads server.remote_api.%s, the schema has no property for it", key)
+		}
+	}
+	for key := range properties {
+		if !containsString(remoteAPIKeys, key) {
+			t.Errorf("the schema lists server.remote_api.%s, the loader refuses it", key)
+		}
+	}
+	if p := properties["allow_insecure_tcp"]; p.Type != "boolean" || p.Default != false {
+		t.Fatalf("allow_insecure_tcp schema = %+v, want a boolean defaulting to false", p)
+	}
+	root := compileSchema(t, "settings/root-setting.schema.json")
+	for text, want := range map[string]bool{
+		`{"server":{"remote_api":{"enabled":true,"tokens_file":"t.json","allow_insecure_tcp":true}}}`:  true,
+		`{"server":{"remote_api":{"enabled":true,"tokens_file":"t.json","allow_insecure_tcp":"yes"}}}`: false,
+	} {
+		if got := schemaAccepts(t, root, text); got != want {
+			t.Errorf("%s: schema accepts = %v, want %v", text, got, want)
+		}
+	}
+}
+
+// remote.schema.json takes the binding keys the loader takes: the sample binding validates, and
+// allow_insecure_tcp is a boolean there too.
+func TestRemoteSchemaValidatesTheSampleBindingAndTheOptIn(t *testing.T) {
+	remoteSchema := compileSchema(t, "remotes/remote.schema.json")
+	sample, err := os.ReadFile(filepath.Join("..", "..", "..", "sample", "workspace-layout", "remotes", "build-box.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !schemaAccepts(t, remoteSchema, string(sample)) {
+		t.Fatalf("the sample binding does not validate against remote.schema.json:\n%s", sample)
+	}
+	binding := func(extra string) string {
+		return `{"schema_version":1,"kind":"remote","remote":{"url":"http://10.8.0.2:8787","workspace":"main"` + extra + `}}`
+	}
+	for extra, want := range map[string]bool{``: true, `,"allow_insecure_tcp":true`: true, `,"allow_insecure_tcp":false`: true, `,"allow_insecure_tcp":"true"`: false, `,"allow_insecure_tcp":1`: false} {
+		if got := schemaAccepts(t, remoteSchema, binding(extra)); got != want {
+			t.Errorf("binding%s: schema accepts = %v, want %v", extra, got, want)
+		}
+	}
+}

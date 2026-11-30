@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"time"
 
 	"jad/backend-go/internal/remote"
@@ -123,6 +124,29 @@ func CheckSelfBindings(roots []sessionfs.Root, server sessionfs.ServerSettings, 
 		for _, entry := range entries {
 			if entry.PointsAt(server.RemoteAPI.ListenUnix, server.Host, server.Port) {
 				fmt.Fprintf(w, "warning: remote binding %s points at this server itself: a message through it is a remote message, which skips the caller-side local: deny rules and workspace allow_reset (a deny rule without from still applies), and a loop is stopped only by the hop limit\n", entry.Name)
+			}
+		}
+		return // one remotes folder, shared by every workspace
+	}
+}
+
+// CheckRemoteTransportWarnings warns about each place where the bearer token is allowed to
+// travel in clear text over a network because the operator opted in with allow_insecure_tcp: the
+// remote API answering on a non-loopback TCP address, and every valid remote binding with a
+// non-loopback http url. A VPN or tunnel must protect those paths; the warnings never fail the
+// check (a refusal without the opt-in already does).
+func CheckRemoteTransportWarnings(roots []sessionfs.Root, server sessionfs.ServerSettings, w io.Writer) {
+	if api := server.RemoteAPI; api.Enabled && api.ListenUnix == "" && api.AllowInsecureTCP && !remote.IsLoopbackHost(strings.TrimSpace(server.Host)) {
+		fmt.Fprintf(w, "warning: server.remote_api answers on %s over plain http (server.remote_api.allow_insecure_tcp): the bearer token of every remote travels in clear text, so a VPN or tunnel must protect that address\n", server.Host)
+	}
+	for _, root := range roots {
+		if root.Layout == nil || root.Layout.Workspace == "" {
+			continue
+		}
+		entries, _ := remote.ListBindings(root.Layout.Remotes)
+		for _, entry := range entries {
+			if entry.Unix == "" && !entry.IsLoopback() && entry.AllowInsecureTCP {
+				fmt.Fprintf(w, "warning: remote binding %s reaches %s over plain http (allow_insecure_tcp): its bearer token travels in clear text, so a VPN or tunnel must protect that path\n", entry.Name, entry.URL)
 			}
 		}
 		return // one remotes folder, shared by every workspace

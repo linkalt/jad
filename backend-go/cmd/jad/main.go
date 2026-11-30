@@ -15,6 +15,7 @@ import (
 
 	"jad/backend-go/internal/app"
 	"jad/backend-go/internal/logging"
+	"jad/backend-go/internal/remote"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools/native"
 	"jad/backend-go/internal/tracing"
@@ -102,6 +103,13 @@ func runCheckCommand(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// The listen address of the remote API and the cleartext remote URLs: a refusal fails the
+	// check (the server would not start), an allow_insecure_tcp opt-in is only reported.
+	if err := app.CheckRemoteListenHost(loaded.Server.Host, loaded.Server.RemoteAPI); err != nil {
+		fmt.Fprintf(stdout, "server: %v\n", err)
+		valid = false
+	}
+	app.CheckRemoteTransportWarnings(loaded.Roots, loaded.Server, stdout)
 	app.CheckSelfBindings(loaded.Roots, loaded.Server, stdout)
 	if !valid {
 		return errCheckFailed
@@ -172,6 +180,16 @@ func run() error {
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", address, err)
+	}
+	// The name in server.host may resolve to an interface the remote API must not answer on
+	// without allow_insecure_tcp: the check is made on the address the listener really got.
+	if err := app.CheckBoundRemoteListener(config, listener.Addr()); err != nil {
+		listener.Close()
+		return err
+	}
+	if config.RemoteAPI.Enabled && config.RemoteAPI.ListenUnix == "" && config.RemoteAPI.AllowInsecureTCP && !remote.IsLoopbackHost(config.Host) {
+		logger.Warn("remote API answers on a non-loopback TCP address in clear text (server.remote_api.allow_insecure_tcp): the bearer token is readable by anyone on the path, so a VPN or tunnel must protect it",
+			slog.String("address", listener.Addr().String()))
 	}
 	handlers := service.HandlersFor(config)
 	server := config.NewHTTPServer(handlers.Main)

@@ -51,6 +51,70 @@ func TestCheckCommandFailsWithTheSentinelWhenAFileIsInvalid(t *testing.T) {
 	}
 }
 
+// SEC-17: the listen address of the remote API and the cleartext remote URLs show in jad check. A
+// non-loopback host without allow_insecure_tcp fails the check like the server would refuse to
+// start, and the opt-in only warns.
+func TestCheckCommandReportsCleartextRemoteTransport(t *testing.T) {
+	remoteAPI := func(host string, optIn bool) map[string]any {
+		api := map[string]any{"enabled": true, "tokens_file": "tokens.json"}
+		if optIn {
+			api["allow_insecure_tcp"] = true
+		}
+		return map[string]any{"host": host, "remote_api": api}
+	}
+	run := func(t *testing.T, server map[string]any, bindings map[string]string) (string, error) {
+		t.Helper()
+		fixture := useFixture(t, layouttest.Spec{Server: server})
+		if len(bindings) > 0 {
+			dir := filepath.Join(fixture.GlobalDir, "remotes")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for name, body := range bindings {
+				if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		var out bytes.Buffer
+		err := runCommand([]string{"check"}, &out)
+		return out.String(), err
+	}
+	t.Run("non-loopback host without the opt-in fails", func(t *testing.T) {
+		out, err := run(t, remoteAPI("10.8.0.2", false), nil)
+		if !errors.Is(err, errCheckFailed) || !strings.Contains(out, "server: server.host \"10.8.0.2\" is not a loopback address") || !strings.Contains(out, "allow_insecure_tcp") {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+	})
+	t.Run("a wildcard fails even with the opt-in", func(t *testing.T) {
+		out, err := run(t, remoteAPI("0.0.0.0", true), nil)
+		if !errors.Is(err, errCheckFailed) || !strings.Contains(out, "server: server.host must name the one address") {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+	})
+	t.Run("the opt-in on a non-loopback host warns and passes", func(t *testing.T) {
+		out, err := run(t, remoteAPI("10.8.0.2", true), nil)
+		if err != nil || !strings.Contains(out, "warning: server.remote_api answers on 10.8.0.2 over plain http") {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+	})
+	t.Run("loopback host stays silent", func(t *testing.T) {
+		out, err := run(t, remoteAPI("127.0.0.1", true), nil)
+		if err != nil || strings.Contains(out, "plain http") || strings.Contains(out, "server:") {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+	})
+	t.Run("a non-loopback binding warns only with its opt-in", func(t *testing.T) {
+		out, err := run(t, nil, map[string]string{
+			"vpn-box": `{"schema_version":1,"kind":"remote","remote":{"url":"http://10.8.0.2:8787","workspace":"demo","allow_insecure_tcp":true}}`,
+			"lan-box": `{"schema_version":1,"kind":"remote","remote":{"url":"http://10.8.0.3:8787","workspace":"demo"}}`,
+		})
+		if !errors.Is(err, errCheckFailed) || !strings.Contains(out, "warning: remote binding vpn-box reaches http://10.8.0.2:8787 over plain http") || strings.Contains(out, "warning: remote binding lan-box") || !strings.Contains(out, "allow_insecure_tcp: true") {
+			t.Fatalf("err = %v\n%s", err, out)
+		}
+	})
+}
+
 func TestCheckCommandRefusesOtherArguments(t *testing.T) {
 	useFixture(t, layouttest.Spec{})
 	for _, args := range [][]string{{"bogus"}, {"check", "extra"}, {"--check"}} {
