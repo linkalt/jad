@@ -376,3 +376,22 @@ func (f *layoutFixture) bindRemote(t *testing.T, name, url string) {
 		t.Fatal(err)
 	}
 }
+
+// SEC-03: a sandbox template listing a name no sandbox covers (a misspelt exec) is a note of jad
+// check, not a problem: the check stays valid and the file still loads.
+func TestCheckFilesNotesUnrecognizedSandboxTools(t *testing.T) {
+	f := newLayoutFixture(t)
+	if err := os.MkdirAll(filepath.Join(f.global, "sandbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.global, "sandbox", "typo.json"), []byte(`{"enabled":false,"tools":["exc","exec"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	valid, out := f.checkFiles(t)
+	if !valid || !strings.Contains(out, `note: `) || !strings.Contains(out, `typo.json: sandbox: unrecognized sandbox.tools ["exc"]`) || !strings.HasSuffix(out, ", 0 problems\n") {
+		t.Fatalf("valid %v, output = %q", valid, out)
+	}
+	if strings.Count(out, "unrecognized sandbox.tools") != 1 {
+		t.Fatalf("output = %q", out)
+	}
+}

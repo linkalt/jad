@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"jad/backend-go/internal/catalog"
 )
@@ -199,10 +201,39 @@ func (r *CheckReport) checkSandboxFolder(dir string) {
 		r.seenFolders = map[string]bool{}
 	}
 	r.seenFolders[dir] = true
-	_, skipped := scanSandboxTemplates(dir)
+	names, skipped := scanSandboxTemplates(dir)
 	for _, item := range skipped {
 		r.Checked++
 		r.add("sandbox", item.Path, fmt.Errorf("sandbox catalog: file %s left out: %s", item.Path, item.Reason))
+	}
+	// A template is shared and may be enabled by an override, so its tools are read whether or
+	// not it is enabled. One that does not parse is reported by the sessions that use it.
+	for _, name := range names {
+		path := filepath.Join(dir, name+SandboxTemplateFileSuffix)
+		contents, err := readRegularFile(path, maxInternalJSONFileBytes)
+		if err != nil {
+			continue
+		}
+		fields, err := parseSandboxTemplate(path, contents)
+		if err != nil {
+			continue
+		}
+		var tools []string
+		if raw, ok := fields["tools"]; ok && json.Unmarshal(raw, &tools) == nil {
+			if notice := unknownSandboxToolsNotice(path+": sandbox", tools); notice != "" {
+				r.note(notice)
+			}
+		}
+	}
+}
+
+// noteSandboxTools records the unrecognized sandbox.tools notices of a loaded session: the
+// load keeps them as warnings, and a check reports them as notes.
+func (r *CheckReport) noteSandboxTools(config SessionConfig) {
+	for _, warning := range config.Warnings {
+		if strings.Contains(warning, sandboxToolsNoticeMarker) {
+			r.note(warning)
+		}
 	}
 }
 
@@ -335,6 +366,7 @@ func (r *CheckReport) checkSessions(roots []Root) {
 		r.checkSandboxFolder(location.Root.Layout.SandboxTemplateDir(config.WorkingDir))
 		r.checkLegacyCategory(location)
 		r.checkRemoteKeysOf(file.ID, config)
+		r.noteSandboxTools(config)
 		r.addSandbox(file.ID, config)
 		r.addShares(file.ID, config)
 		r.addLeftOutByComposition(file.ID, location)
@@ -347,6 +379,7 @@ func (r *CheckReport) checkSessions(roots []Root) {
 				r.add("session", fmt.Sprintf("%s (profile %s)", file.ID, profile), err)
 				continue
 			}
+			r.noteSandboxTools(profileConfig)
 			r.checkRemoteKeysOf(fmt.Sprintf("%s (profile %s)", file.ID, profile), profileConfig)
 			r.addSandbox(fmt.Sprintf("%s (profile %s)", file.ID, profile), profileConfig)
 			r.addShares(fmt.Sprintf("%s (profile %s)", file.ID, profile), profileConfig)

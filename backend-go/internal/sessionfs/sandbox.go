@@ -2,6 +2,7 @@ package sessionfs
 
 import (
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -40,10 +41,31 @@ const (
 // the lsp tool) are choices: the default covers only the tools the model drives.
 // sandbox.tools is a filter, not a list checked against this one or against the run's tool
 // set: a sandbox file is shared by profiles and sub-agents with different tools, so a listed
-// tool the run lacks or that starts no child is accepted and has no effect.
+// tool the run lacks or that starts no child is accepted and has no effect; a name that is
+// not in SandboxTools draws a load warning and a jad check note (unknownSandboxToolsNotice).
 var SandboxTools = []string{"exec", "tool_smith", "hooks", "mcp", "lsp"}
 
 var defaultSandboxTools = []string{"exec", "tool_smith"}
+
+// sandboxToolsNoticeMarker is in every notice of unknownSandboxToolsNotice, so jad check can pick
+// those out of a session's load warnings.
+const sandboxToolsNoticeMarker = "unrecognized sandbox.tools"
+
+// unknownSandboxToolsNotice is the notice for the names of tools that are not in SandboxTools
+// (a misspelt exec, say): they load and have no effect, so only this notice shows the slip. It is
+// empty when every name is recognized. where names the file and section the tools come from.
+func unknownSandboxToolsNotice(where string, tools []string) string {
+	var unknown []string
+	for _, name := range tools {
+		if !containsString(SandboxTools, name) && !containsString(unknown, name) {
+			unknown = append(unknown, name)
+		}
+	}
+	if len(unknown) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s: %s %q is accepted but has no effect, since only %s start child processes in a sandbox", where, sandboxToolsNoticeMarker, unknown, strings.Join(SandboxTools, ", "))
+}
 
 // defaultSandboxReadPaths is the whole file system: read.paths lists the only paths a child
 // can read, and its default keeps every sandbox as it was before the key existed.

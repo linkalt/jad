@@ -354,6 +354,7 @@ func (c *layoutCompose) loadAgentToolsets(config *SessionConfig, selected catalo
 func (c *layoutCompose) finishSandbox(config *SessionConfig) error {
 	readOnly := c.sessionConfigPaths(config)
 	if config.Sandbox != nil {
+		c.warnSandboxTools(c.sessionPath+": sandbox", config.Sandbox)
 		// The tools share this pointer (applySandbox), so they see the paths too. Its
 		// isolation (also SessionConfig.Isolation) applies only to the runs a profile_message
 		// starts in the profile: its own runs always work in its cwd (D7).
@@ -477,6 +478,7 @@ func (c *layoutCompose) resolveAgentSandboxes(config *SessionConfig, readOnly []
 		if !enabled {
 			continue
 		}
+		c.warnSandboxTools(where+" sandbox", own)
 		own.ReadOnlyPaths = readOnly
 		c.addFixedHidePaths(own)
 		narrowed, err := NarrowSandbox(config.Sandbox, own, nil, nil)
@@ -612,6 +614,17 @@ func (c *layoutCompose) warn(format string, args ...any) {
 	message := fmt.Sprintf(format, args...)
 	if !slices.Contains(c.warnings, message) {
 		c.warnings = append(c.warnings, message)
+	}
+}
+
+// warnSandboxTools warns of the tools an enabled sandbox lists that no sandbox covers (SEC-03):
+// the load keeps them, as one sandbox file serves profiles with different tools.
+func (c *layoutCompose) warnSandboxTools(where string, sandbox *SandboxSettings) {
+	if sandbox == nil {
+		return
+	}
+	if notice := unknownSandboxToolsNotice(where, sandbox.Tools); notice != "" {
+		c.warn("%s", notice)
 	}
 }
 

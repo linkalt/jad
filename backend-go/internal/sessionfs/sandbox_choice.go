@@ -93,6 +93,7 @@ func (c *layoutCompose) resolveSandboxChoices(names []string, readOnly []string,
 		}
 		choice := SandboxChoice{Name: name, Description: oneLineText(description), Isolation: own.Isolation}
 		if enabled {
+			c.warnSandboxTools(fmt.Sprintf("%s %s", where, name), own)
 			own.ReadOnlyPaths = readOnly
 			c.addFixedHidePaths(own)
 			choice.Sandbox = own
