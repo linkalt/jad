@@ -92,15 +92,17 @@ type Resolver struct {
 	snapshot atomic.Pointer[workspaceSnapshot]
 	// reloadMu serialises the loads that replace snapshot and the writes of global.json that
 	// register a workspace. It is a leaf lock: nothing takes mu, settingsMu or the gate while
-	// holding it.
+	// holding it (it reads the run counters, an atomic and runStops.mu, which is a leaf).
 	reloadMu sync.Mutex
 	// reloadOptions are the options to load the workspace layout again; nil keeps the roots
 	// NewResolver got. lastLayoutCheck is when the files were last checked for a change
 	// (unix nanoseconds); failedLayout is the files' state the last automatic load refused,
-	// guarded by reloadMu.
+	// guarded by reloadMu. deferredLayout is the files' state an automatic load deferred
+	// because runs were going (not a failure: it is tried again), kept to log it once.
 	reloadOptions   *sessionfs.LoadOptions
 	lastLayoutCheck atomic.Int64
 	failedLayout    layoutFingerprint
+	deferredLayout  layoutFingerprint
 	environment     map[string]string
 	catalog         CatalogConfig
 
@@ -154,6 +156,8 @@ type Resolver struct {
 	profileRuns atomic.Pointer[httpapi.ProfileRunStarter]
 	// runActive reports whether a run of a session profile is running; set by SetRunActive.
 	runActive atomic.Pointer[func(reference, profile string) bool]
+	// hasActiveRunsFn reports whether any run is going; set by SetHasActiveRuns.
+	hasActiveRunsFn atomic.Pointer[func() bool]
 	// runStatus reports the status of the newest run of a session profile; set by SetRunStatus.
 	runStatus atomic.Pointer[func(reference, profile string) string]
 	// gate is the mutation gate and session locks, shared with the HTTP handler.

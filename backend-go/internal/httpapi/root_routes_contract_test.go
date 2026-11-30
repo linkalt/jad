@@ -272,10 +272,24 @@ func TestRootRoutesContractMatrix(t *testing.T) {
 	}
 	wantWorkspaceMethodNotAllowed := contractExpectation{
 		status:       http.StatusMethodNotAllowed,
-		allow:        http.MethodGet,
+		allow:        "GET, POST",
 		cacheControl: "no-store",
 		contentType:  "application/json; charset=utf-8",
-		body:         "{\"error\":\"the workspace list takes GET\"}\n",
+		body:         "{\"error\":\"the workspaces take GET and POST\"}\n",
+	}
+	// The stub resolver has no WorkspaceAdmin: the registration is 501 behind the token.
+	wantWorkspaceUnavailable := contractExpectation{
+		status:       http.StatusNotImplemented,
+		cacheControl: "no-store",
+		contentType:  "application/json; charset=utf-8",
+		body:         "{\"error\":\"the workspaces of this server cannot be changed while it runs\"}\n",
+	}
+	wantWorkspaceReloadMethodNotAllowed := contractExpectation{
+		status:       http.StatusMethodNotAllowed,
+		allow:        http.MethodPost,
+		cacheControl: "no-store",
+		contentType:  "application/json; charset=utf-8",
+		body:         "{\"error\":\"the workspace reload takes POST\"}\n",
 	}
 	wantServerMethodNotAllowed := contractExpectation{
 		status:       http.StatusMethodNotAllowed,
@@ -469,7 +483,7 @@ func TestRootRoutesContractMatrix(t *testing.T) {
 			needsAuth: true,
 			onValid: map[string]contractExpectation{
 				http.MethodGet:    wantWorkspacesOK,
-				http.MethodPost:   wantWorkspaceMethodNotAllowed,
+				http.MethodPost:   wantWorkspaceUnavailable,
 				http.MethodPut:    wantWorkspaceMethodNotAllowed,
 				http.MethodDelete: wantWorkspaceMethodNotAllowed,
 				http.MethodHead:   wantWorkspaceMethodNotAllowed,
@@ -477,11 +491,37 @@ func TestRootRoutesContractMatrix(t *testing.T) {
 		},
 		{
 			path:      "/api/workspaces/",
-			needsAuth: false,
+			needsAuth: true,
+			onValid: map[string]contractExpectation{
+				http.MethodGet:    wantNotFound,
+				http.MethodPost:   wantNotFound,
+				http.MethodPut:    wantNotFound,
+				http.MethodDelete: wantNotFound,
+				http.MethodHead:   wantNotFound,
+			},
 		},
 		{
 			path:      "/api/workspaces/x",
-			needsAuth: false,
+			needsAuth: true,
+			onValid: map[string]contractExpectation{
+				http.MethodGet:    wantNotFound,
+				http.MethodPost:   wantNotFound,
+				http.MethodPut:    wantNotFound,
+				http.MethodDelete: wantNotFound,
+				http.MethodHead:   wantNotFound,
+			},
+		},
+		{
+			// The reload takes POST only; the stub resolver cannot reload, so POST is 501.
+			path:      "/api/workspaces/reload",
+			needsAuth: true,
+			onValid: map[string]contractExpectation{
+				http.MethodGet:    wantWorkspaceReloadMethodNotAllowed,
+				http.MethodPost:   wantWorkspaceUnavailable,
+				http.MethodPut:    wantWorkspaceReloadMethodNotAllowed,
+				http.MethodDelete: wantWorkspaceReloadMethodNotAllowed,
+				http.MethodHead:   wantWorkspaceReloadMethodNotAllowed,
+			},
 		},
 		{
 			path:      "/api/server",
@@ -542,7 +582,7 @@ func TestRootRoutesContractMatrix(t *testing.T) {
 			needsAuth: true,
 			onValid: map[string]contractExpectation{
 				http.MethodGet:    wantWorkspacesOK,
-				http.MethodPost:   wantWorkspaceMethodNotAllowed,
+				http.MethodPost:   wantWorkspaceUnavailable,
 				http.MethodPut:    wantWorkspaceMethodNotAllowed,
 				http.MethodDelete: wantWorkspaceMethodNotAllowed,
 				http.MethodHead:   wantWorkspaceMethodNotAllowed,
@@ -809,13 +849,20 @@ func TestRootRoutesOriginAndOptionsPrecedence(t *testing.T) {
 										body:         "{\"workspaces\":[{\"id\":\"w1\",\"label\":\"W1\",\"directory\":\"/w1\",\"start\":true}]}\n",
 										calls:        contractStubCounts{workspaces: 1},
 									}
+								} else if method == http.MethodPost {
+									want = contractExpectation{
+										status:       http.StatusNotImplemented,
+										cacheControl: "no-store",
+										contentType:  "application/json; charset=utf-8",
+										body:         "{\"error\":\"the workspaces of this server cannot be changed while it runs\"}\n",
+									}
 								} else {
 									want = contractExpectation{
 										status:       http.StatusMethodNotAllowed,
-										allow:        http.MethodGet,
+										allow:        "GET, POST",
 										cacheControl: "no-store",
 										contentType:  "application/json; charset=utf-8",
-										body:         "{\"error\":\"the workspace list takes GET\"}\n",
+										body:         "{\"error\":\"the workspaces take GET and POST\"}\n",
 									}
 								}
 							case "/api/server":
@@ -904,10 +951,16 @@ func TestRootRoutesAbsentPortsAndTokenPrecedence(t *testing.T) {
 	}
 	wantWorkspaceMethodNotAllowed := contractExpectation{
 		status:       http.StatusMethodNotAllowed,
-		allow:        http.MethodGet,
+		allow:        "GET, POST",
 		cacheControl: "no-store",
 		contentType:  "application/json; charset=utf-8",
-		body:         "{\"error\":\"the workspace list takes GET\"}\n",
+		body:         "{\"error\":\"the workspaces take GET and POST\"}\n",
+	}
+	wantWorkspaceUnavailable := contractExpectation{
+		status:       http.StatusNotImplemented,
+		cacheControl: "no-store",
+		contentType:  "application/json; charset=utf-8",
+		body:         "{\"error\":\"the workspaces of this server cannot be changed while it runs\"}\n",
 	}
 	wantServerOK := contractExpectation{
 		status:       http.StatusOK,
@@ -955,7 +1008,7 @@ func TestRootRoutesAbsentPortsAndTokenPrecedence(t *testing.T) {
 
 		// Workspaces without WorkspaceLister port: empty list on GET, token checked before method.
 		{http.MethodGet, "/api/workspaces", wantWorkspacesEmpty},
-		{http.MethodPost, "/api/workspaces", wantWorkspaceMethodNotAllowed},
+		{http.MethodPost, "/api/workspaces", wantWorkspaceUnavailable},
 		{http.MethodPut, "/api/workspaces", wantWorkspaceMethodNotAllowed},
 		{http.MethodDelete, "/api/workspaces", wantWorkspaceMethodNotAllowed},
 		{http.MethodHead, "/api/workspaces", wantWorkspaceMethodNotAllowed},

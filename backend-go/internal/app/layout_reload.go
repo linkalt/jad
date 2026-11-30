@@ -22,7 +22,14 @@ const layoutCheckInterval = 250 * time.Millisecond
 
 // ErrReloadUnavailable is a reload or registration on a resolver that has no options to load
 // the workspace layout again (it was not made from a LoadConfig of the workspace layout).
-var ErrReloadUnavailable = errors.New("the workspaces of this server cannot be loaded again")
+// It is the error the admin API maps to 501 (httpapi.ErrWorkspacesUnavailable).
+var ErrReloadUnavailable = httpapi.ErrWorkspacesUnavailable
+
+// errActiveRunModeChange is a layout that would change the server between one served workspace
+// and several while a run is going. A session's canonical reference is bare ("s1") with one
+// workspace and qualified ("a:s1") with several, so a switch under a running run would split the
+// gate and run keys of the same session. It wraps sessionfs.ErrWorkspaceConflict (409).
+var errActiveRunModeChange = fmt.Errorf("%w: switching between one workspace and several needs no run to be going; wait for the runs to end, or restart jad", sessionfs.ErrWorkspaceConflict)
 
 // workspaceSnapshot is one load of the workspace layout: the served roots (start first) and
 // every known workspace. It is never changed once published; a reload publishes a new one.
@@ -129,6 +136,15 @@ func (r *Resolver) maybeRefreshLayout() {
 		return
 	}
 	next, err := r.loadSnapshot()
+	if errors.Is(err, errActiveRunModeChange) {
+		// Not a bad layout: it loads once the runs end, so the next check tries it again (it
+		// is not recorded in failedLayout). The warning is given once per state of the files.
+		if !maps.Equal(fingerprint, r.deferredLayout) {
+			r.deferredLayout = fingerprint
+			r.logger.Warn("the workspace layout changed but is not served while runs are going; it is loaded again when they end", "error", err)
+		}
+		return
+	}
 	if err != nil {
 		r.failedLayout = fingerprint
 		r.logger.Warn("the workspace layout changed but does not load; the last loaded one stays in use", "error", err)
@@ -141,8 +157,14 @@ func (r *Resolver) maybeRefreshLayout() {
 // now say: workspaces added to or removed from global.json, the profile_message rules, the
 // libraries and the tool definition files. The server settings and the start workspace stay
 // as the server started; a layout that does not load, or names another start workspace,
-// keeps the last good one and returns the error. It returns every known workspace.
-func (r *Resolver) ReloadWorkspaces() ([]sessionfs.Workspace, error) {
+// keeps the last good one and returns the error (wrapping sessionfs.ErrInvalidWorkspace). A
+// layout that switches the server between one workspace and several while a run is going is
+// refused with sessionfs.ErrWorkspaceConflict and stays on disk for the next reload. It returns
+// every known workspace.
+func (r *Resolver) ReloadWorkspaces(ctx context.Context) ([]httpapi.WorkspaceInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if r.reloadOptions == nil {
 		return nil, ErrReloadUnavailable
 	}
@@ -153,7 +175,7 @@ func (r *Resolver) ReloadWorkspaces() ([]sessionfs.Workspace, error) {
 		return nil, err
 	}
 	r.publishSnapshot(next)
-	return slices.Clone(next.workspaces), nil
+	return workspaceInfos(next.workspaces), nil
 }
 
 // RegisterWorkspace lists the workspace {id, path, label} in global.json and serves it at once.
@@ -187,6 +209,11 @@ func (r *Resolver) RegisterWorkspace(ctx context.Context, id, path, label string
 		if sessionfs.SameDirectory(known.Directory, dir) {
 			return httpapi.WorkspaceInfo{}, fmt.Errorf("%w: %s is already workspace %s", sessionfs.ErrWorkspaceConflict, dir, known.ID)
 		}
+	}
+	if len(current.roots) == 1 && r.hasActiveRuns() {
+		// A second workspace switches the server from one to several. Refused before
+		// global.json is touched (loadSnapshot checks again for a run that starts after this).
+		return httpapi.WorkspaceInfo{}, errActiveRunModeChange
 	}
 	settingPath := current.roots[0].Layout.RootSetting
 	if settingPath == "" {
@@ -236,10 +263,13 @@ func (r *Resolver) loadSnapshot() (*workspaceSnapshot, error) {
 	before := fingerprintLayout(current.watch)
 	loaded, err := sessionfs.Load(*r.reloadOptions)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: the workspace layout does not load: %w", sessionfs.ErrInvalidWorkspace, err)
 	}
 	if len(current.roots) > 0 && (len(loaded.Roots) == 0 || loaded.Roots[0].ID != current.roots[0].ID || loaded.Roots[0].Directory != current.roots[0].Directory) {
-		return nil, fmt.Errorf("the start workspace would change from %s; restart jad to serve another start workspace", current.roots[0].ID)
+		return nil, fmt.Errorf("%w: the start workspace would change from %s; restart jad to serve another start workspace", sessionfs.ErrInvalidWorkspace, current.roots[0].ID)
+	}
+	if len(current.roots) > 0 && (len(current.roots) == 1) != (len(loaded.Roots) == 1) && r.hasActiveRuns() {
+		return nil, errActiveRunModeChange
 	}
 	for _, warning := range loaded.Warnings {
 		r.logger.Warn("workspace layout reloaded with a warning", "warning", warning)
@@ -258,8 +288,25 @@ func (r *Resolver) loadSnapshot() (*workspaceSnapshot, error) {
 // composed with the old layouts, so they go.
 func (r *Resolver) publishSnapshot(next *workspaceSnapshot) {
 	r.snapshot.Store(next)
-	r.failedLayout = nil
+	r.failedLayout, r.deferredLayout = nil, nil
 	r.listSettingsCache.clear()
+}
+
+// SetHasActiveRuns sets the check that tells whether any run is going. The HTTP handler owns
+// the run registry, so the service sets it once the handler is built.
+func (r *Resolver) SetHasActiveRuns(active func() bool) {
+	r.hasActiveRunsFn.Store(&active)
+}
+
+// hasActiveRuns reports whether a run is going: one in the HTTP run registry (the check set by
+// SetHasActiveRuns) or a persistent run the resolver tracks itself. It takes no lock the reload
+// path holds (the registry's counter is atomic and runStops.mu is a leaf), so it is safe under
+// reloadMu.
+func (r *Resolver) hasActiveRuns() bool {
+	if active := r.hasActiveRunsFn.Load(); active != nil && (*active)() {
+		return true
+	}
+	return r.runStops.count() > 0
 }
 
 // WorkspaceIDs are the ids of the served workspaces, start first, after the check for a

@@ -381,7 +381,10 @@ type runRegistry struct {
 	// running counts the runs whose status is "running": begin adds one under mu, finish
 	// removes one when the run leaves that state, so the cap check never scans retained runs.
 	running atomic.Int64
-	closed  bool
+	// runningAll is the same count with the runs a profile_message call started (source set),
+	// which the cap does not count: every run that holds a session's gate key.
+	runningAll atomic.Int64
+	closed     bool
 }
 
 func newRunRegistry(retention time.Duration, maxBufferedBytes, maxRuns int) *runRegistry {
@@ -434,6 +437,7 @@ func (r *runRegistry) beginFrom(key, turnID, source, caller string) (*activeRun,
 	run.interactions = interactionbroker.NewBroker(run.setPendingInteraction)
 	run.steer = session.NewSteerQueue(r.steerLimit)
 	r.runs[key] = append(r.runs[key], run)
+	r.runningAll.Add(1)
 	if source == "" {
 		r.running.Add(1)
 	}
@@ -942,6 +946,7 @@ func (r *activeRun) finish(status string, terminal []streamEvent) {
 	r.waitConversationActive = false
 	r.awaitingReply = false
 	r.status = status
+	r.registry.runningAll.Add(-1)
 	if r.source == "" {
 		r.registry.running.Add(-1)
 	}

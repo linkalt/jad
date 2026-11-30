@@ -127,6 +127,7 @@ type Handler struct {
 	settings                  SessionSettings
 	catalogFiles              CatalogFiles
 	workspaces                WorkspaceLister
+	workspaceAdmin            WorkspaceAdmin
 	catalogSessions           CatalogSessions
 	images                    SessionImages
 	messageImages             MessageImages
@@ -274,6 +275,7 @@ func newHandler(config Config, resolver SessionResolver, library RootLibrary) (*
 	settings, _ := resolver.(SessionSettings)
 	catalogFiles, _ := resolver.(CatalogFiles)
 	workspaces, _ := resolver.(WorkspaceLister)
+	workspaceAdmin, _ := resolver.(WorkspaceAdmin)
 	catalogSessions, _ := resolver.(CatalogSessions)
 	images, _ := resolver.(SessionImages)
 	messageImages, _ := resolver.(MessageImages)
@@ -300,6 +302,7 @@ func newHandler(config Config, resolver SessionResolver, library RootLibrary) (*
 		mcpResources:              mcpResources,
 		settings:                  settings,
 		catalogFiles:              catalogFiles,
+		workspaceAdmin:            workspaceAdmin,
 		workspaces:                workspaces,
 		catalogSessions:           catalogSessions,
 		maintenance:               maintenance,
@@ -482,7 +485,7 @@ var authenticatedRootRoutes = []authenticatedRootRoute{
 		h.handleRootLibrary(w, r, segments)
 	}},
 	{"catalog", true, (*Handler).handleCatalogFiles},
-	{"workspaces", false, func(h *Handler, w http.ResponseWriter, r *http.Request, _ []string) { h.handleWorkspaces(w, r) }},
+	{"workspaces", true, (*Handler).handleWorkspaces},
 	{"server", true, (*Handler).handleServer},
 }
 

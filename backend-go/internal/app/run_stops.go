@@ -45,6 +45,13 @@ func (s *liveRunStops) begin(reference, profile, key string) *liveRunStop {
 	return run
 }
 
+// count is the number of persistent runs going now.
+func (s *liveRunStops) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.runs)
+}
+
 // note gives reason to every run going now whose owner match accepts and that has none yet. A
 // session delete replaces a reason noted before it: its end is the stronger one (the session's
 // records go), as the async manager's delete wins over a stop (asyncmgr endRemove).

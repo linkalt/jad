@@ -23,7 +23,7 @@ func TestAuthenticatedRootRoutesAreTheClosedOrderedSet(t *testing.T) {
 	if want := []string{"library", "catalog", "workspaces", "server"}; !reflect.DeepEqual(segments, want) {
 		t.Fatalf("segments = %v, want %v", segments, want)
 	}
-	if want := []bool{true, true, false, true}; !reflect.DeepEqual(subpaths, want) {
+	if want := []bool{true, true, true, true}; !reflect.DeepEqual(subpaths, want) {
 		t.Fatalf("subpaths = %v, want %v", subpaths, want)
 	}
 	for _, outside := range []string{"health", "sessions"} {

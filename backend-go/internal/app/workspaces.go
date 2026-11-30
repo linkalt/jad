@@ -16,12 +16,15 @@ func (r *Resolver) Workspaces(ctx context.Context) ([]httpapi.WorkspaceInfo, err
 		return nil, err
 	}
 	r.maybeRefreshLayout()
-	workspaces := r.currentSnapshot().workspaces
+	return workspaceInfos(r.currentSnapshot().workspaces), nil
+}
+
+func workspaceInfos(workspaces []sessionfs.Workspace) []httpapi.WorkspaceInfo {
 	infos := make([]httpapi.WorkspaceInfo, 0, len(workspaces))
 	for _, workspace := range workspaces {
 		infos = append(infos, workspaceInfo(workspace))
 	}
-	return infos, nil
+	return infos
 }
 
 func workspaceInfo(workspace sessionfs.Workspace) httpapi.WorkspaceInfo {

@@ -62,8 +62,14 @@ func TestCrossSiteWriteWithoutAnOriginIsRefusedBeforeAuth(t *testing.T) {
 		if rec := crossOriginRequest(handler, method, "/api/workspaces", "", "", ""); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s without a fetch-site header and token = %d, want 401", method, rec.Code)
 		}
-		if rec := crossOriginRequest(handler, method, "/api/workspaces", "", "", testAPIToken); rec.Code != http.StatusMethodNotAllowed {
-			t.Errorf("%s without a fetch-site header, valid token = %d, want 405 from the route", method, rec.Code)
+		// With a token the route answers: POST is a registration the stub resolver cannot do
+		// (501); the other methods are 405.
+		want := http.StatusMethodNotAllowed
+		if method == http.MethodPost {
+			want = http.StatusNotImplemented
+		}
+		if rec := crossOriginRequest(handler, method, "/api/workspaces", "", "", testAPIToken); rec.Code != want {
+			t.Errorf("%s without a fetch-site header, valid token = %d, want %d from the route", method, rec.Code, want)
 		}
 	}
 }
@@ -74,8 +80,8 @@ func TestSameOriginAndDirectWritesPassTheCrossOriginCheck(t *testing.T) {
 		if rec := crossOriginRequest(handler, http.MethodPost, "/api/workspaces", "", site, ""); rec.Code != http.StatusUnauthorized {
 			t.Errorf("site=%q without a token = %d, want 401 (reached auth)", site, rec.Code)
 		}
-		if rec := crossOriginRequest(handler, http.MethodPost, "/api/workspaces", "", site, testAPIToken); rec.Code != http.StatusMethodNotAllowed {
-			t.Errorf("site=%q with a token = %d, want 405 (reached the route)", site, rec.Code)
+		if rec := crossOriginRequest(handler, http.MethodPost, "/api/workspaces", "", site, testAPIToken); rec.Code != http.StatusNotImplemented {
+			t.Errorf("site=%q with a token = %d, want 501 (reached the route)", site, rec.Code)
 		}
 	}
 }

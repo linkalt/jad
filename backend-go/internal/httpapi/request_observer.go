@@ -147,6 +147,8 @@ func routeTemplate(escapedPath string) string {
 		return "/api/server/budget/reset"
 	case len(segments) == 2 && segments[0] == "api" && segments[1] == "workspaces":
 		return "/api/workspaces"
+	case len(segments) == 3 && segments[0] == "api" && segments[1] == "workspaces" && segments[2] == "reload":
+		return "/api/workspaces/reload"
 	case len(segments) >= 2 && segments[0] == "api" && segments[1] == "library":
 		switch len(segments) {
 		case 2:

@@ -187,7 +187,7 @@ func TestProfileMessageRulesReloadWithoutARestart(t *testing.T) {
 	if _, err := w.prepare(t, ownerA, "b:s1", "review/reviewer"); err != nil {
 		t.Fatalf("the rule applied before any reload or check: %v", err)
 	}
-	if _, err := resolver.ReloadWorkspaces(); err != nil {
+	if _, err := resolver.ReloadWorkspaces(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if n := resolver.listSettingsCache.len(); n != 0 {
@@ -351,7 +351,7 @@ func TestInvalidLayoutKeepsTheLastGoodSnapshotUnderConcurrentReads(t *testing.T)
 	writeWorkspaceTestFile(t, w.globalSetting(), string(good[:len(good)/2]))
 	forceLayoutCheck(resolver)
 	resolver.maybeRefreshLayout()
-	if _, err := resolver.ReloadWorkspaces(); err == nil {
+	if _, err := resolver.ReloadWorkspaces(context.Background()); err == nil {
 		t.Error("a half-written global.json reloaded")
 	}
 	// The start workspace's file breaks before global.json is good again, so no moment of the
@@ -360,7 +360,7 @@ func TestInvalidLayoutKeepsTheLastGoodSnapshotUnderConcurrentReads(t *testing.T)
 	writeWorkspaceTestFile(t, w.globalSetting(), string(good))
 	forceLayoutCheck(resolver)
 	resolver.maybeRefreshLayout()
-	if _, err := resolver.ReloadWorkspaces(); err == nil {
+	if _, err := resolver.ReloadWorkspaces(context.Background()); err == nil {
 		t.Error("a broken workspace.json of the start workspace reloaded")
 	}
 	if resolver.currentSnapshot() != before {
@@ -396,7 +396,7 @@ func TestInvalidLayoutKeepsTheLastGoodSnapshotUnderConcurrentReads(t *testing.T)
 // A resolver not made from LoadConfig has nothing to load again.
 func TestReloadNeedsTheLoadOptions(t *testing.T) {
 	resolver := resolverServing([]sessionfs.Root{{ID: "local", Directory: t.TempDir()}})
-	if _, err := resolver.ReloadWorkspaces(); !errors.Is(err, ErrReloadUnavailable) {
+	if _, err := resolver.ReloadWorkspaces(context.Background()); !errors.Is(err, ErrReloadUnavailable) {
 		t.Fatalf("ReloadWorkspaces = %v", err)
 	}
 	if _, err := resolver.RegisterWorkspace(context.Background(), "x", t.TempDir(), ""); !errors.Is(err, ErrReloadUnavailable) {

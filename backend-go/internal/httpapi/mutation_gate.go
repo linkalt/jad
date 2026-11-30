@@ -27,6 +27,14 @@ func (h *Handler) RunActive(reference, profile string) bool {
 	return h.runIsActive(h.runKey(ResolvedSession{Reference: reference, Profile: profile}))
 }
 
+// HasActiveRuns reports whether any run is still running, of any session, a run a
+// profile_message call started included. The resolver asks
+// before it switches the server between one served workspace and several, which changes the
+// canonical references of every session.
+func (h *Handler) HasActiveRuns() bool {
+	return h.runs != nil && h.runs.runningAll.Load() > 0
+}
+
 // RunStatus is the status of the newest run of the session profile that the registry still holds
 // (running, completed, aborted or failed), or "" when it holds none: before the profile's first
 // run, after the retention of a finished one, or after a restart.
