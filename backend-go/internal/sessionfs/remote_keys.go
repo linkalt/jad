@@ -2,6 +2,7 @@ package sessionfs
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -50,7 +51,19 @@ func checkRemoteKeyNames(names *[]string, where string) (*[]string, error) {
 }
 
 // remoteKeysDir is G/auth/keys.
-func (l Layout) remoteKeysDir() string { return filepath.Join(l.GlobalDir, "auth", "keys") }
+func (l Layout) remoteKeysDir() string { return RemoteKeysDir(l.GlobalDir) }
+
+// RemoteKeysDir is G/auth/keys for the global folder G: the only folder a remote key file is
+// read from, and the one "jad key" writes to.
+func RemoteKeysDir(globalDir string) string { return filepath.Join(globalDir, "auth", "keys") }
+
+// RemoteKeyPath is the file of the key called name under G: G/auth/keys/<name>.json.
+func RemoteKeyPath(globalDir, name string) (string, error) {
+	if !remote.NamePattern.MatchString(name) {
+		return "", fmt.Errorf("%q is not a key name (1 to 64 letters, digits, '_' or '-')", name)
+	}
+	return filepath.Join(RemoteKeysDir(globalDir), name+".json"), nil
+}
 
 // resolveRemoteKeys is the session's effective keys by binding. The nearest level that sets
 // remote_keys decides (profile, session, workspace); each key must have a valid key file and

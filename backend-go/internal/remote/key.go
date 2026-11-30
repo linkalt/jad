@@ -20,22 +20,29 @@ type keyFile struct {
 	SchemaVersion int    `json:"schema_version"`
 	Kind          string `json:"kind"`
 	Binding       string `json:"binding"`
-	Token         string `json:"token"`
-	TokenEnv      string `json:"token_env"`
+	Token         string `json:"token,omitempty"`
+	TokenEnv      string `json:"token_env,omitempty"`
 }
 
 // KeyBinding reads a key file's structure, without keeping or checking the secret, and returns
 // the binding it is for. It is what a session load uses to resolve remote_keys.
 func KeyBinding(name, path string) (string, error) {
+	binding, _, err := KeyInfo(name, path)
+	return binding, err
+}
+
+// KeyInfo is what KeyBinding reads plus the name of the environment variable that holds the
+// token ("" when the file holds it). It never returns the secret.
+func KeyInfo(name, path string) (binding, tokenEnv string, err error) {
 	data, err := readKeyFile(name, path)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	file, err := parseKey(name, data)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return file.Binding, nil
+	return file.Binding, file.TokenEnv, nil
 }
 
 func parseKey(name string, data []byte) (keyFile, error) {
@@ -114,8 +121,13 @@ func (e Entry) keyToken(environment func(string) string) (string, error) {
 			return "", fmt.Errorf("remote %s: key %s: environment variable %s is not set", e.Name, e.KeyName, file.TokenEnv)
 		}
 	}
-	if len(token) < MinTokenBytes || !tokenPattern.MatchString(token) {
+	if !validToken(token) {
 		return "", fmt.Errorf("remote %s: key %s: the token must be at least %d printable characters without spaces", e.Name, e.KeyName, MinTokenBytes)
 	}
 	return token, nil
+}
+
+// validToken is the rule for a bearer token: at least MinTokenBytes printable characters, no spaces.
+func validToken(token string) bool {
+	return len(token) >= MinTokenBytes && tokenPattern.MatchString(token)
 }

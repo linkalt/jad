@@ -60,7 +60,7 @@ func runCommand(args []string, stdout io.Writer) error {
 	return dispatchCommand(args, commandStreams{stdin: os.Stdin, stdout: stdout, stderr: os.Stderr})
 }
 
-// dispatchCommand runs "jad check", "jad run", "jad eval", "jad mcp", "jad plugin",
+// dispatchCommand runs "jad check", "jad run", "jad eval", "jad mcp", "jad plugin", "jad key",
 // "jad transcript" or "jad output".
 func dispatchCommand(args []string, streams commandStreams) error {
 	switch args[0] {
@@ -72,6 +72,8 @@ func dispatchCommand(args []string, streams commandStreams) error {
 		return runMCPCommand(args[1:], streams)
 	case "plugin":
 		return runPluginCommand(args[1:], streams)
+	case "key":
+		return runKeyCommand(args[1:], streams)
 	case "transcript":
 		return runTranscriptCommand(args[1:], streams)
 	case "output":
@@ -83,7 +85,7 @@ func dispatchCommand(args []string, streams commandStreams) error {
 			return runCheckCommand(streams.stdout)
 		}
 	}
-	return fmt.Errorf("unknown arguments %q; the commands are \"check\", \"run\", \"eval\", \"mcp\", \"plugin\", \"transcript\" and \"output\"", args)
+	return fmt.Errorf("unknown arguments %q; the commands are \"check\", \"run\", \"eval\", \"mcp\", \"plugin\", \"key\", \"transcript\" and \"output\"", args)
 }
 
 // runCheckCommand runs "jad check": it reads the global and workspace settings and every catalog and session

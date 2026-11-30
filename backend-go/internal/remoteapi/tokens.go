@@ -66,17 +66,20 @@ type Token struct {
 
 type tokenFile struct {
 	SchemaVersion int        `json:"schema_version"`
-	Tokens        []tokenRow `json:"tokens"`
+	Tokens        []TokenRow `json:"tokens"`
 }
 
-type tokenRow struct {
-	ID       string   `json:"id"`
-	SHA256   string   `json:"sha256"`
-	Expires  string   `json:"expires"`
-	Revoked  bool     `json:"revoked"`
-	Profiles []string `json:"profiles"`
-	Actions  []string `json:"actions"`
-	MaxHops  int      `json:"max_hops"`
+// TokenRow is one row of the table file as it is written: empty optional fields are left out, so
+// what a writer produces also passes tokens.schema.json.
+type TokenRow struct {
+	ID      string `json:"id"`
+	SHA256  string `json:"sha256"`
+	Expires string `json:"expires,omitempty"`
+	Revoked bool   `json:"revoked,omitempty"`
+	// Profiles and Actions empty or absent: the token reaches nothing.
+	Profiles []string `json:"profiles,omitempty"`
+	Actions  []string `json:"actions,omitempty"`
+	MaxHops  int      `json:"max_hops,omitempty"`
 	// Workspace is required: the one workspace the row reaches.
 	Workspace string `json:"workspace"`
 }
