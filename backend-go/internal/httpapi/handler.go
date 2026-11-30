@@ -156,6 +156,8 @@ type Handler struct {
 	gate                      *sessiongate.Gate
 	forkNameMaxBytes          int
 	startTurns                turnQueue
+	// serverBudget is the server-wide budget; nil when server.budget sets no cap.
+	serverBudget ServerBudget
 }
 
 // NewHandler validates configuration and builds an HTTP handler. The resolver
@@ -277,6 +279,10 @@ func newHandler(config Config, resolver SessionResolver, library RootLibrary) (*
 	messageImages, _ := resolver.(MessageImages)
 	subagents, _ := resolver.(SessionSubagents)
 	maintenance, _ := resolver.(SessionMaintenance)
+	var serverBudget ServerBudget
+	if source, ok := resolver.(ServerBudgetSource); ok {
+		serverBudget = source.ServerBudget()
+	}
 	gate := newSessionGate(resolver)
 	trace := config.MemoryTrace
 	if trace == nil {
@@ -320,6 +326,7 @@ func newHandler(config Config, resolver SessionResolver, library RootLibrary) (*
 		runs:                      newRunRegistry(config.RunStateRetention, config.SSEMaxBufferedBytes, config.MaxConcurrentRuns).withSteerLimit(config.SteerMaxPending),
 		gate:                      gate,
 		forkNameMaxBytes:          config.ForkNameMaxBytes,
+		serverBudget:              serverBudget,
 	}, nil
 }
 
@@ -463,7 +470,7 @@ func (h *Handler) route(w http.ResponseWriter, r *http.Request) {
 // path segment, whether deeper paths belong to it, and the group's own handler.
 type authenticatedRootRoute struct {
 	segment  string // decoded segments[1]
-	subpaths bool   // true: any depth (library, catalog); false: exactly two segments
+	subpaths bool   // true: any depth (library, catalog, server); false: exactly two segments
 	serve    func(h *Handler, w http.ResponseWriter, r *http.Request, segments []string)
 }
 
@@ -476,7 +483,7 @@ var authenticatedRootRoutes = []authenticatedRootRoute{
 	}},
 	{"catalog", true, (*Handler).handleCatalogFiles},
 	{"workspaces", false, func(h *Handler, w http.ResponseWriter, r *http.Request, _ []string) { h.handleWorkspaces(w, r) }},
-	{"server", false, func(h *Handler, w http.ResponseWriter, r *http.Request, _ []string) { h.handleServerInfo(w, r) }},
+	{"server", true, (*Handler).handleServer},
 }
 
 // dispatchAuthenticatedRoot reports whether a table entry matched. A matched request is

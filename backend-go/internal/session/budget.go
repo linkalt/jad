@@ -36,12 +36,18 @@ type BudgetLimitError struct {
 	Limit float64
 	// Day is the day of a daily cap, as YYYY-MM-DD in the budget's time zone.
 	Day string
+	// Server marks a cap of the server-wide budget (server.budget), which counts the runs of
+	// every session of the server.
+	Server bool
 }
 
 func (e *BudgetLimitError) Error() string {
 	used, limit := strconv.FormatInt(int64(e.Used), 10)+" tokens", strconv.FormatInt(int64(e.Limit), 10)+" tokens"
 	if e.Unit == "cost" {
 		used, limit = fmt.Sprintf("$%.4f", e.Used), fmt.Sprintf("$%.4f", e.Limit)
+	}
+	if e.Server {
+		return fmt.Sprintf("The run stopped before its next round: the server's runs used %s on %s, which reached the server.budget.max_daily_%s limit of %s.", used, e.Day, budgetKeyUnit(e.Unit), limit)
 	}
 	if e.Scope == "daily" {
 		return fmt.Sprintf("The run stopped before its next round: the session used %s on %s, which reached the budget.max_daily_%s limit of %s.", used, e.Day, budgetKeyUnit(e.Unit), limit)
@@ -59,8 +65,8 @@ func budgetKeyUnit(unit string) string {
 	return "tokens"
 }
 
-// budgetUsage is what was used in one scope.
-type budgetUsage struct {
+// BudgetUsage is what was used in one scope.
+type BudgetUsage struct {
 	Tokens  int64   `json:"tokens"`
 	CostUSD float64 `json:"cost_usd"`
 }
@@ -68,14 +74,16 @@ type budgetUsage struct {
 // budgetFile is the ledger as stored.
 type budgetFile struct {
 	SchemaVersion int                    `json:"schema_version"`
-	Session       budgetUsage            `json:"session"`
-	Days          map[string]budgetUsage `json:"days"`
+	Session       BudgetUsage            `json:"session"`
+	Days          map[string]BudgetUsage `json:"days"`
 }
 
-// BudgetLedger holds the counts of one session, stored as JSON at its path. The process
+// BudgetLedger holds the counts of one budget, stored as JSON at its path. The process
 // keeps one ledger per path, so the runs of every profile of a session add to the same
-// counts under one lock; the file is read again when another process changed it. It is
-// safe for concurrent use.
+// counts under one lock. Another process (a `jad run` beside the server) may count into the
+// same file: every read and write holds an advisory lock on <path>.lock (budget_lock_*.go),
+// a write reads the file again under it first, and a check reads it again when it changed.
+// It is safe for concurrent use.
 type BudgetLedger struct {
 	mu     sync.Mutex
 	path   string
@@ -90,10 +98,15 @@ func NewBudgetLedger(path string) *BudgetLedger {
 	return &BudgetLedger{path: path}
 }
 
-// Budget is a ledger with the caps one run applies to it.
+// Budget is a ledger with the caps one run applies to it. Also is a further budget the
+// same runs count into and are checked against (a session's budget is followed by the
+// server-wide one): Check and Record go through the chain, Snapshot and Reset do not.
 type Budget struct {
 	Ledger *BudgetLedger
 	Limits BudgetLimits
+	// Server marks the server-wide budget (server.budget), whose refusals say so.
+	Server bool
+	Also   *Budget
 }
 
 func (b *Budget) location() *time.Location {
@@ -103,65 +116,168 @@ func (b *Budget) location() *time.Location {
 	return b.Limits.Location
 }
 
-// Check returns a *BudgetLimitError when a cap is reached at now, and nil otherwise. A
-// nil budget checks nothing.
+// Check returns a *BudgetLimitError when a cap of the budget, or of a budget it is
+// followed by, is reached at now, and nil otherwise. A nil budget checks nothing.
 func (b *Budget) Check(now time.Time) error {
-	if b == nil || b.Ledger == nil {
-		return nil
-	}
-	l := b.Ledger
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if err := l.load(); err != nil {
-		return err
-	}
-	limits := b.Limits
-	day := now.In(b.location()).Format(time.DateOnly)
-	today := l.state.Days[day]
-	switch {
-	case limits.MaxSessionTokens > 0 && l.state.Session.Tokens >= limits.MaxSessionTokens:
-		return &BudgetLimitError{Scope: "session", Unit: "tokens", Used: float64(l.state.Session.Tokens), Limit: float64(limits.MaxSessionTokens)}
-	case limits.MaxSessionCostUSD > 0 && l.state.Session.CostUSD >= limits.MaxSessionCostUSD:
-		return &BudgetLimitError{Scope: "session", Unit: "cost", Used: l.state.Session.CostUSD, Limit: limits.MaxSessionCostUSD}
-	case limits.MaxDailyTokens > 0 && today.Tokens >= limits.MaxDailyTokens:
-		return &BudgetLimitError{Scope: "daily", Unit: "tokens", Used: float64(today.Tokens), Limit: float64(limits.MaxDailyTokens), Day: day}
-	case limits.MaxDailyCostUSD > 0 && today.CostUSD >= limits.MaxDailyCostUSD:
-		return &BudgetLimitError{Scope: "daily", Unit: "cost", Used: today.CostUSD, Limit: limits.MaxDailyCostUSD, Day: day}
+	for budget := b; budget != nil; budget = budget.Also {
+		if err := budget.check(now); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// Record adds what one response used and stores the ledger.
+func (b *Budget) check(now time.Time) error {
+	if b.Ledger == nil {
+		return nil
+	}
+	var limitErr error
+	err := b.Ledger.locked(false, func(state *budgetFile) (bool, error) {
+		limits := b.Limits
+		day := now.In(b.location()).Format(time.DateOnly)
+		today := state.Days[day]
+		switch {
+		case limits.MaxSessionTokens > 0 && state.Session.Tokens >= limits.MaxSessionTokens:
+			limitErr = &BudgetLimitError{Scope: "session", Unit: "tokens", Used: float64(state.Session.Tokens), Limit: float64(limits.MaxSessionTokens), Server: b.Server}
+		case limits.MaxSessionCostUSD > 0 && state.Session.CostUSD >= limits.MaxSessionCostUSD:
+			limitErr = &BudgetLimitError{Scope: "session", Unit: "cost", Used: state.Session.CostUSD, Limit: limits.MaxSessionCostUSD, Server: b.Server}
+		case limits.MaxDailyTokens > 0 && today.Tokens >= limits.MaxDailyTokens:
+			limitErr = &BudgetLimitError{Scope: "daily", Unit: "tokens", Used: float64(today.Tokens), Limit: float64(limits.MaxDailyTokens), Day: day, Server: b.Server}
+		case limits.MaxDailyCostUSD > 0 && today.CostUSD >= limits.MaxDailyCostUSD:
+			limitErr = &BudgetLimitError{Scope: "daily", Unit: "cost", Used: today.CostUSD, Limit: limits.MaxDailyCostUSD, Day: day, Server: b.Server}
+		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	return limitErr
+}
+
+// Record adds what one response used to the budget and to every budget it is followed by,
+// and stores their ledgers. A ledger that cannot be written does not keep the others from
+// being counted; the errors are joined.
 func (b *Budget) Record(tokens int64, costUSD float64, now time.Time) error {
-	if b == nil || b.Ledger == nil || (tokens <= 0 && costUSD <= 0) {
+	if tokens <= 0 && costUSD <= 0 {
 		return nil
 	}
 	tokens, costUSD = max(tokens, 0), max(costUSD, 0)
-	l := b.Ledger
+	var errs []error
+	for budget := b; budget != nil; budget = budget.Also {
+		if budget.Ledger == nil {
+			continue
+		}
+		location := budget.location()
+		day := now.In(location).Format(time.DateOnly)
+		err := budget.Ledger.locked(true, func(state *budgetFile) (bool, error) {
+			state.Session.Tokens += tokens
+			state.Session.CostUSD += costUSD
+			today := state.Days[day]
+			today.Tokens += tokens
+			today.CostUSD += costUSD
+			state.Days[day] = today
+			budget.Ledger.prune(now.In(location), budget.Limits.KeepDays)
+			return true, nil
+		})
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// BudgetSnapshot is what a budget's ledger holds at one moment: the day in the budget's
+// time zone, what was used that day, in total (since the ledger was started or last reset
+// as a whole) and on every day the ledger keeps, with the budget's caps.
+type BudgetSnapshot struct {
+	Day    string
+	Today  BudgetUsage
+	Total  BudgetUsage
+	Days   map[string]BudgetUsage
+	Limits BudgetLimits
+}
+
+// Snapshot returns the budget's counts at now; it does not go through Also.
+func (b *Budget) Snapshot(now time.Time) (BudgetSnapshot, error) {
+	if b == nil || b.Ledger == nil {
+		return BudgetSnapshot{}, errors.New("no budget is set")
+	}
+	snapshot := BudgetSnapshot{Day: now.In(b.location()).Format(time.DateOnly), Limits: b.Limits}
+	err := b.Ledger.locked(false, func(state *budgetFile) (bool, error) {
+		snapshot.Today = state.Days[snapshot.Day]
+		snapshot.Total = state.Session
+		snapshot.Days = make(map[string]BudgetUsage, len(state.Days))
+		for day, usage := range state.Days {
+			snapshot.Days[day] = usage
+		}
+		return false, nil
+	})
+	if err != nil {
+		return BudgetSnapshot{}, err
+	}
+	if snapshot.Limits.Location == nil {
+		snapshot.Limits.Location = time.UTC
+	}
+	return snapshot, nil
+}
+
+// The scopes of Budget.Reset.
+const (
+	// BudgetResetToday clears the counts of the day of now; the total and other days stay.
+	BudgetResetToday = "today"
+	// BudgetResetAll clears every count, the total included.
+	BudgetResetAll = "all"
+)
+
+// Reset clears the counts of scope (BudgetResetToday or BudgetResetAll) and stores the
+// ledger; it does not go through Also.
+func (b *Budget) Reset(scope string, now time.Time) error {
+	if b == nil || b.Ledger == nil {
+		return errors.New("no budget is set")
+	}
+	if scope != BudgetResetToday && scope != BudgetResetAll {
+		return fmt.Errorf("budget reset scope %q is not %q or %q", scope, BudgetResetToday, BudgetResetAll)
+	}
+	day := now.In(b.location()).Format(time.DateOnly)
+	return b.Ledger.locked(true, func(state *budgetFile) (bool, error) {
+		if scope == BudgetResetAll {
+			*state = budgetFile{SchemaVersion: 1, Days: map[string]BudgetUsage{}}
+		} else {
+			delete(state.Days, day)
+		}
+		return true, nil
+	})
+}
+
+// locked runs do on the ledger's state with the process lock and the file lock held. The
+// state is read from the file first: always when fresh is set (a write must never lose a
+// count another process stored), else only when the file changed. When do reports a change,
+// the state is stored before the locks are released.
+func (l *BudgetLedger) locked(fresh bool, do func(*budgetFile) (bool, error)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if err := l.load(); err != nil {
+	unlock, err := lockBudgetFile(l.path + ".lock")
+	if err != nil {
+		return fmt.Errorf("lock the budget ledger: %w", err)
+	}
+	defer unlock()
+	if err := l.load(fresh); err != nil {
 		return err
 	}
-	location := b.location()
-	day := now.In(location).Format(time.DateOnly)
-	l.state.Session.Tokens += tokens
-	l.state.Session.CostUSD += costUSD
-	today := l.state.Days[day]
-	today.Tokens += tokens
-	today.CostUSD += costUSD
-	l.state.Days[day] = today
-	l.prune(now.In(location), b.Limits.KeepDays)
+	changed, err := do(&l.state)
+	if err != nil || !changed {
+		return err
+	}
 	return l.store()
 }
 
-// load reads the file when it changed since it was last read. A missing file is an
-// empty ledger.
-func (l *BudgetLedger) load() error {
+// load reads the file when fresh is set or the file changed since it was last read. A
+// missing file is an empty ledger; read fresh, it drops the counts held in memory too.
+func (l *BudgetLedger) load(fresh bool) error {
 	info, err := os.Stat(l.path)
 	if errors.Is(err, os.ErrNotExist) {
-		if !l.loaded {
-			l.state = budgetFile{SchemaVersion: 1, Days: map[string]budgetUsage{}}
+		if !l.loaded || fresh {
+			l.state = budgetFile{SchemaVersion: 1, Days: map[string]BudgetUsage{}}
 			l.loaded = true
 		}
 		return nil
@@ -169,7 +285,7 @@ func (l *BudgetLedger) load() error {
 	if err != nil {
 		return fmt.Errorf("read the budget ledger: %w", err)
 	}
-	if l.loaded && info.ModTime().Equal(l.stamp) && info.Size() == l.size {
+	if !fresh && l.loaded && info.ModTime().Equal(l.stamp) && info.Size() == l.size {
 		return nil
 	}
 	data, err := os.ReadFile(l.path)
@@ -181,7 +297,7 @@ func (l *BudgetLedger) load() error {
 		return fmt.Errorf("read the budget ledger %s: %w", l.path, err)
 	}
 	if state.Days == nil {
-		state.Days = map[string]budgetUsage{}
+		state.Days = map[string]BudgetUsage{}
 	}
 	l.state, l.stamp, l.size, l.loaded = state, info.ModTime(), info.Size(), true
 	return nil

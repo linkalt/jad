@@ -59,6 +59,9 @@ type Config struct {
 	RootLibraryOptions contentlibrary.Options
 	// Workspaces are the workspaces of the workspace layout, served or skipped.
 	Workspaces []sessionfs.Workspace
+	// ServerBudget is server.budget; ServerBudgetPath is the file of its ledger.
+	ServerBudget     sessionfs.ServerBudgetSettings
+	ServerBudgetPath string
 }
 
 // LoadConfig reads root settings and server environment overrides. A supplied
@@ -114,6 +117,8 @@ func LoadConfig(options sessionfs.LoadOptions) (Config, error) {
 		Metrics:                    loaded.Server.Metrics,
 		Triggers:                   loaded.Server.Triggers,
 		MaxLeafCalls:               loaded.Server.MaxLeafCalls,
+		ServerBudget:               loaded.Server.Budget,
+		ServerBudgetPath:           ServerBudgetPath(loaded),
 		HTTP: httpapi.Config{
 			APIToken:                   environment[apiTokenEnvironmentName],
 			AllowedOrigins:             append([]string(nil), loaded.Server.AllowedOrigins...),
@@ -154,6 +159,9 @@ func LoadConfig(options sessionfs.LoadOptions) (Config, error) {
 		}
 	}
 	config.RootLibraryOptions.StartWorkspace = loaded.Roots[0].ID
+	if config.ServerBudget.Active() && config.ServerBudgetPath == "" {
+		return Config{}, fmt.Errorf("%s: server.budget sets a cap, but there is no global folder to keep its ledger in", loaded.SettingPath)
+	}
 	if err := config.checkRemoteListenHost(); err != nil {
 		return Config{}, err
 	}

@@ -15,16 +15,20 @@ import (
 // caller's cost, max_run_cost_usd and budget. A run with a budget records its meter's spend
 // after each round; a child that ends records what the caller's meter holds beyond that
 // (RecordUnrecordedSpend), so a background child's spend after the caller's last round
-// reaches the budget too.
+// reaches the budget too. The meter also counts the tokens of the sub-agent runs counted
+// toward its run (AddTokens; a run's own tokens are recorded from its responses), so the
+// budget counts a child's tokens as well as its cost.
 type CostMeter struct {
 	parent *CostMeter
 	mu     sync.Mutex
 	total  float64
 	priced int64
-	// budget is the budget of the run that owns the meter, nil when it has none; recorded is
-	// the part of total already recorded in it.
-	budget   *Budget
-	recorded float64
+	tokens int64
+	// budget is the budget of the run that owns the meter, nil when it has none; recorded
+	// and recordedTokens are the parts of total and tokens already recorded in it.
+	budget         *Budget
+	recorded       float64
+	recordedTokens int64
 }
 
 // NewCostMeter returns a meter that also adds into parent; parent may be nil.
@@ -40,6 +44,43 @@ func (m *CostMeter) Add(usd float64) {
 	}
 }
 
+// AddTokens counts the tokens of one response of a sub-agent run counted toward the
+// meter's run.
+func (m *CostMeter) AddTokens(tokens int64) {
+	if tokens <= 0 {
+		return
+	}
+	for meter := m; meter != nil; meter = meter.parent {
+		meter.mu.Lock()
+		meter.tokens += tokens
+		meter.mu.Unlock()
+	}
+}
+
+// Budget returns the budget of the nearest meter of the chain that has one, the budget
+// RecordUnrecordedSpend records in; nil when none has.
+func (m *CostMeter) Budget() *Budget {
+	for meter := m; meter != nil; meter = meter.parent {
+		meter.mu.Lock()
+		budget := meter.budget
+		meter.mu.Unlock()
+		if budget != nil {
+			return budget
+		}
+	}
+	return nil
+}
+
+// takeUnrecordedTokens returns the tokens counted with AddTokens and not recorded in the
+// budget yet, and marks them recorded.
+func (m *CostMeter) takeUnrecordedTokens() int64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delta := m.tokens - m.recordedTokens
+	m.recordedTokens = m.tokens
+	return delta
+}
+
 // takeUnrecorded returns the part of the total not recorded in the budget yet and marks it
 // recorded.
 func (m *CostMeter) takeUnrecorded() float64 {
@@ -51,16 +92,16 @@ func (m *CostMeter) takeUnrecorded() float64 {
 }
 
 // RecordUnrecordedSpend records, in the budget of the nearest meter of the chain that has
-// one, what that meter counted since its run last recorded (with no tokens: the budget counts
-// a child's cost only). A sub-agent launcher calls it when a child ends. Nothing is recorded
-// twice: the run's next round records only what is still left.
+// one, the tokens and cost that meter counted since its run last recorded. A sub-agent
+// launcher calls it after each response of a child and when the child ends. Nothing is
+// recorded twice: the run's next round records only what is still left.
 func (m *CostMeter) RecordUnrecordedSpend(now time.Time) error {
 	for meter := m; meter != nil; meter = meter.parent {
 		meter.mu.Lock()
 		budget := meter.budget
 		meter.mu.Unlock()
 		if budget != nil {
-			return budget.Record(0, meter.takeUnrecorded(), now)
+			return budget.Record(meter.takeUnrecordedTokens(), meter.takeUnrecorded(), now)
 		}
 	}
 	return nil

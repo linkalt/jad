@@ -621,6 +621,11 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	}
 
 	spec := layouttest.Spec{SessionID: "demo", CWD: workspace, ToolDefinitionPaths: definitions, ProfileModels: []string{"openai/parent"}, ToolsetExtra: sessionToolset}
+	// __server is global.json's server object (server.budget, for one).
+	if server, ok := agentSetting["__server"].(map[string]any); ok {
+		spec.Server = server
+		delete(agentSetting, "__server")
+	}
 	// __sandbox_templates writes sandbox template files (name -> file content).
 	if templates, ok := agentSetting["__sandbox_templates"].(map[string]map[string]any); ok {
 		spec.SandboxTemplates = templates

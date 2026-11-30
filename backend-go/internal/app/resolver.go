@@ -103,6 +103,11 @@ type Resolver struct {
 	// budgetLedgers holds one session budget ledger per ledger path, so every profile of
 	// a session counts into one; guarded by mu.
 	budgetLedgers map[string]*session.BudgetLedger
+	// serverBudget is the server-wide budget (server.budget) every run of the resolver
+	// counts into, after its session's; nil when it sets no cap. serverBudgetSettings are
+	// its settings.
+	serverBudget         *session.Budget
+	serverBudgetSettings sessionfs.ServerBudgetSettings
 	// leafBudget is the process-wide budget of leaf tool calls, shared by every run this
 	// resolver starts, so the bound holds across sessions and sub-agents.
 	leafBudget *tools.LeafBudget
@@ -393,6 +398,9 @@ func NewResolver(roots []sessionfs.Root, environment map[string]string, catalog 
 
 		subagentBuilds:               make(map[string]*subagentBuild),
 		newPersistentSubagentManager: native.NewPersistentSubagentManager,
+
+		serverBudget:         newServerBudget(resolverOptions.serverBudget, resolverOptions.serverBudgetPath),
+		serverBudgetSettings: resolverOptions.serverBudget,
 	}, nil
 }
 
@@ -604,6 +612,12 @@ func (r *Resolver) prepareRun(ctx context.Context, shared *sharedSession, config
 		return preparedRun{}, &httpapi.StatusError{
 			Code:    http.StatusUnprocessableEntity,
 			Message: fmt.Sprintf("budget caps a cost in US dollars, but the model file %s has no pricing, so the run's cost cannot be counted", config.ModelPath),
+		}
+	}
+	if r.serverBudget != nil && r.serverBudgetSettings.CostCapped() && config.Model.Pricing == nil {
+		return preparedRun{}, &httpapi.StatusError{
+			Code:    http.StatusUnprocessableEntity,
+			Message: fmt.Sprintf("server.budget caps a cost in US dollars, but the model file %s has no pricing, so the run's cost cannot be counted", config.ModelPath),
 		}
 	}
 	// The provider clients are built only for a new runner; a cached runner keeps its own.

@@ -16,6 +16,10 @@ type resolverOptions struct {
 	// workspaces are the workspaces of the workspace layout, served or skipped, for
 	// /api/workspaces; nil outside it.
 	workspaces []sessionfs.Workspace
+	// serverBudget and serverBudgetPath are server.budget and its ledger file; the budget
+	// is off when it sets no cap.
+	serverBudget     sessionfs.ServerBudgetSettings
+	serverBudgetPath string
 }
 
 // ResolverOption customizes NewResolver.
@@ -37,5 +41,14 @@ func WithLogger(logger *slog.Logger) ResolverOption {
 func WithWorkspaces(workspaces []sessionfs.Workspace) ResolverOption {
 	return func(options *resolverOptions) {
 		options.workspaces = append([]sessionfs.Workspace(nil), workspaces...)
+	}
+}
+
+// WithServerBudget sets the server-wide budget (server.budget) and the file of its ledger
+// (ServerBudgetPath); every run of the resolver counts into it after its session's budget.
+// Settings that set no cap, or an empty path, leave it off.
+func WithServerBudget(settings sessionfs.ServerBudgetSettings, ledgerPath string) ResolverOption {
+	return func(options *resolverOptions) {
+		options.serverBudget, options.serverBudgetPath = settings, ledgerPath
 	}
 }

@@ -166,6 +166,38 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 	// model_fallback ones), beside its callers' (T-009), and so does its subagent_stop hook.
 	// JoinDeny copies, so the caller's list is not changed.
 	spec.Execution.ModelKeyEnvs = tools.JoinDeny(spec.Execution.ModelKeyEnvs, runModelKeys(config))
+	// The child's spend adds into the calling run's meter, so the caller's max_run_cost_usd
+	// and budget count it (the child's own context hangs off the sub-agent manager).
+	// Its subagent_stop reports, and those of its own children, go to the calling run's
+	// stream.
+	var onReport func(session.HookReport)
+	if spec.CallerValues != nil {
+		if callerMeter := session.CostMeterFrom(spec.CallerValues); callerMeter != nil && session.CostMeterFrom(ctx) == nil {
+			ctx = session.WithCostMeter(ctx, callerMeter)
+		}
+		if onReport = session.HookReporterFrom(spec.CallerValues); onReport != nil && session.HookReporterFrom(ctx) == nil {
+			ctx = session.WithHookReporter(ctx, onReport)
+		}
+	}
+	// The child's tokens and cost count in the budget of the calling run (its session's,
+	// then the server's): the caller's meter records them there after each of the child's
+	// responses, and the child checks that budget before it starts and between its rounds
+	// without counting anything itself. A child whose callers have no budget, or that has no
+	// calling run, counts into its session's budget as a run of its own.
+	callerMeter := session.CostMeterFrom(ctx)
+	callerBudget := callerMeter.Budget()
+	var ownBudget *session.Budget
+	var budgetCheck func(time.Time) error
+	checked := callerBudget
+	if callerBudget != nil {
+		budgetCheck = callerBudget.Check
+	} else {
+		ownBudget = r.runBudget(config)
+		checked = ownBudget
+	}
+	if err := checked.Check(time.Now()); err != nil {
+		return RunResult{}, err
+	}
 	store, dir, err := r.openEphemeralStore(config, spec)
 	if err != nil {
 		return RunResult{}, err
@@ -189,19 +221,6 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 		return RunResult{}, fmt.Errorf("create sub-agent runner: %w", err)
 	}
 
-	// The child's spend adds into the calling run's meter, so the caller's max_run_cost_usd
-	// and budget count it (the child's own context hangs off the sub-agent manager).
-	// Its subagent_stop reports, and those of its own children, go to the calling run's
-	// stream.
-	var onReport func(session.HookReport)
-	if spec.CallerValues != nil {
-		if callerMeter := session.CostMeterFrom(spec.CallerValues); callerMeter != nil && session.CostMeterFrom(ctx) == nil {
-			ctx = session.WithCostMeter(ctx, callerMeter)
-		}
-		if onReport = session.HookReporterFrom(spec.CallerValues); onReport != nil && session.HookReporterFrom(ctx) == nil {
-			ctx = session.WithHookReporter(ctx, onReport)
-		}
-	}
 	ctx, sweepChildren := native.WithChildGroups(ctx)
 	defer sweepChildren()
 	var rounds, tokens atomic.Int64
@@ -234,6 +253,8 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 		MaxParallelToolCalls: int(base.MaxParallelToolCalls),
 		ToolCallScheduling:   base.ToolCallScheduling,
 		LeafBudget:           r.leafBudget,
+		Budget:               ownBudget,
+		BudgetCheck:          budgetCheck,
 		AutomaticCompaction:  compactionFor(base, agent),
 		CompactHistory:       compactWhileWorking(store),
 		OnEvent: func(event responses.Event) error {
@@ -244,7 +265,14 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 		OnResponseCommitted: func(event json.RawMessage, _ transcript.CommitResult) {
 			live.Committed(event)
 			rounds.Add(1)
-			tokens.Add(session.ResponseTokens(event))
+			responseTokens := session.ResponseTokens(event)
+			tokens.Add(responseTokens)
+			if callerBudget != nil {
+				callerMeter.AddTokens(responseTokens)
+				if err := callerMeter.RecordUnrecordedSpend(time.Now()); err != nil && r.logger != nil {
+					r.logger.Warn("record a sub-agent's spend in the budget", "agent", agent.Name, "error", err)
+				}
+			}
 			if text := native.SubagentAnswerText(event); strings.TrimSpace(text) != "" {
 				lastText.Store(text)
 			}

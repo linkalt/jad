@@ -198,6 +198,10 @@ type RunOptions struct {
 	// Budget, when set, counts what every response of the run used and refuses the run,
 	// or its next round, once a session or daily cap is reached.
 	Budget *Budget
+	// BudgetCheck, when set, refuses the run, or its next round, like Budget does, but
+	// counts nothing: a sub-agent run whose spend its caller's meter records in the
+	// caller's budget checks that budget with it. It returns a *BudgetLimitError at a cap.
+	BudgetCheck func(time.Time) error
 	// MaxRunTokens is the most tokens one run may use before it starts another
 	// provider round; zero means no cap. Counted from the usage the provider reported.
 	MaxRunTokens int64
@@ -687,7 +691,7 @@ func (r *Runner) Run(ctx context.Context, input json.RawMessage, options RunOpti
 	// input itself (PersistedInput) checked the budget before storing it; checking again
 	// here could refuse a run whose message is already stored, leaving it unanswered.
 	if options.PersistedInput == nil {
-		if err := options.Budget.Check(time.Now()); err != nil {
+		if err := options.checkBudget(time.Now()); err != nil {
 			return RunResult{}, err
 		}
 	}
@@ -1250,7 +1254,7 @@ func runLimit(usedTokens int64, meter *CostMeter, options RunOptions) (string, e
 	if cost, _ := meter.Total(); options.MaxRunCostUSD > 0 && cost >= options.MaxRunCostUSD {
 		return "run_cost_limit", &RunCostLimitError{Used: cost, Limit: options.MaxRunCostUSD}
 	}
-	if err := options.Budget.Check(time.Now()); err != nil {
+	if err := options.checkBudget(time.Now()); err != nil {
 		var limit *BudgetLimitError
 		if !errors.As(err, &limit) {
 			return "", err
@@ -1260,14 +1264,25 @@ func runLimit(usedTokens int64, meter *CostMeter, options RunOptions) (string, e
 	return "", nil
 }
 
+// checkBudget checks Budget, then BudgetCheck.
+func (options *RunOptions) checkBudget(now time.Time) error {
+	if err := options.Budget.Check(now); err != nil {
+		return err
+	}
+	if options.BudgetCheck != nil {
+		return options.BudgetCheck(now)
+	}
+	return nil
+}
+
 // recordBudget adds the tokens of the round's response and what the run's meter counted
-// since the last record (the response, and the cost of sub-agent runs counted toward the
-// run) to the session's budget.
+// since the last record (the response's cost, and the tokens and cost of sub-agent runs
+// counted toward the run that are not recorded yet) to the run's budget.
 func (r *Runner) recordBudget(run *runRounds, tokens int64) error {
 	if run.options.Budget == nil {
 		return nil
 	}
-	if err := run.options.Budget.Record(tokens, run.meter.takeUnrecorded(), time.Now()); err != nil {
+	if err := run.options.Budget.Record(tokens+run.meter.takeUnrecordedTokens(), run.meter.takeUnrecorded(), time.Now()); err != nil {
 		return fmt.Errorf("count the round in the session budget: %w", err)
 	}
 	return nil

@@ -114,6 +114,8 @@ type ServerSettings struct {
 	Metrics MetricsSettings
 	// Triggers is server.triggers; see TriggerSettings.
 	Triggers TriggerSettings
+	// Budget is server.budget; see ServerBudgetSettings.
+	Budget ServerBudgetSettings
 }
 
 // Root identifies one independent session directory and the workspace used to
@@ -222,6 +224,7 @@ func Defaults() ServerSettings {
 		Tracing:                    defaultTracingSettings(),
 		Metrics:                    DefaultMetricsSettings(),
 		Triggers:                   defaultTriggerSettings(),
+		Budget:                     defaultServerBudgetSettings(),
 	}
 }
 
@@ -643,6 +646,11 @@ func normalizeServerSettings(raw json.RawMessage, path, base string) (ServerSett
 		return ServerSettings{}, err
 	}
 	settings.Triggers = triggers
+	budget, err := normalizeServerBudget(fields["budget"], path)
+	if err != nil {
+		return ServerSettings{}, err
+	}
+	settings.Budget = budget
 	return settings, nil
 }
 

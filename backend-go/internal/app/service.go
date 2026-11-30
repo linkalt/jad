@@ -49,7 +49,7 @@ func newServiceWithBudget(config Config, budget *tools.LeafBudget) (*Service, er
 		MaxPageTurns:       config.HTTP.MaxPageTurns,
 		MaxInlinePartBytes: config.HTTP.MaxInlinePartBytes,
 		StoreIdle:          config.SessionStoreIdle,
-	}, WithLogger(config.HTTP.Logger), withLeafBudget(budget), WithWorkspaces(config.Workspaces))
+	}, WithLogger(config.HTTP.Logger), withLeafBudget(budget), WithWorkspaces(config.Workspaces), WithServerBudget(config.ServerBudget, config.ServerBudgetPath))
 	if err != nil {
 		return nil, err
 	}

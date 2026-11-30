@@ -113,7 +113,7 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 	}
 	// A spent budget refuses the run before prompt_submit runs and before the input is
 	// stored, so nothing is left to repair.
-	budget := r.resolver.sessionBudget(r.config)
+	budget := r.resolver.runBudget(r.config)
 	if err := budget.Check(time.Now()); err != nil {
 		return session.RunResult{}, err
 	}

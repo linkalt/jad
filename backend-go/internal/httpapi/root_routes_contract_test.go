@@ -495,8 +495,17 @@ func TestRootRoutesContractMatrix(t *testing.T) {
 			},
 		},
 		{
+			// The server group takes deeper paths (the budget routes) behind the token; any
+			// other one is 404.
 			path:      "/api/server/x",
-			needsAuth: false,
+			needsAuth: true,
+			onValid: map[string]contractExpectation{
+				http.MethodGet:    wantNotFound,
+				http.MethodPost:   wantNotFound,
+				http.MethodPut:    wantNotFound,
+				http.MethodDelete: wantNotFound,
+				http.MethodHead:   wantNotFound,
+			},
 		},
 		{
 			path:      "/api/serverx",

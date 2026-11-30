@@ -141,6 +141,10 @@ func routeTemplate(escapedPath string) string {
 		return "/api/health"
 	case len(segments) == 2 && segments[0] == "api" && segments[1] == "server":
 		return "/api/server"
+	case len(segments) == 3 && segments[0] == "api" && segments[1] == "server" && segments[2] == "budget":
+		return "/api/server/budget"
+	case len(segments) == 4 && segments[0] == "api" && segments[1] == "server" && segments[2] == "budget" && segments[3] == "reset":
+		return "/api/server/budget/reset"
 	case len(segments) == 2 && segments[0] == "api" && segments[1] == "workspaces":
 		return "/api/workspaces"
 	case len(segments) >= 2 && segments[0] == "api" && segments[1] == "library":
