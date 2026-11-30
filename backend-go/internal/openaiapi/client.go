@@ -197,11 +197,16 @@ func (c *Client) Stream(ctx context.Context, request json.RawMessage, handle Eve
 		err = fmt.Errorf("read OpenAI Responses stream: %w", err)
 		var apiError *openai.Error
 		if errors.As(err, &apiError) && apiError.StatusCode > 0 {
-			unsupported := isImageInputUnsupportedError(apiError.StatusCode, responseBodyForClassification(apiError))
+			body := responseBodyForClassification(apiError)
+			unsupported := isImageInputUnsupportedError(apiError.StatusCode, body)
+			code, errType, message := providerErrorFields(body)
 			return &StatusError{
 				Status:                apiError.StatusCode,
 				err:                   withResponseBody(err, apiError),
 				imageInputUnsupported: unsupported,
+				errorCode:             code,
+				errorType:             errType,
+				errorMessage:          message,
 			}
 		}
 		return err
@@ -304,6 +309,10 @@ type StatusError struct {
 	Status                int
 	err                   error
 	imageInputUnsupported bool
+	// errorCode, errorType and errorMessage are the provider's own error, read from the
+	// response body ({"error":{"code","type","message"}} or the same at the top level);
+	// each is empty when the body does not give it.
+	errorCode, errorType, errorMessage string
 }
 
 func (e *StatusError) Error() string { return e.err.Error() }
@@ -311,6 +320,18 @@ func (e *StatusError) Unwrap() error { return e.err }
 
 // ProviderStatus is the HTTP status the provider returned.
 func (e *StatusError) ProviderStatus() int { return e.Status }
+
+// ProviderErrorCode is the code of the provider's error ("context_length_exceeded",
+// "insufficient_quota", ...), or "" when the response body gave none.
+func (e *StatusError) ProviderErrorCode() string { return e.errorCode }
+
+// ProviderErrorType is the type of the provider's error ("invalid_request_error",
+// "rate_limit_error", ...), or "" when the response body gave none.
+func (e *StatusError) ProviderErrorType() string { return e.errorType }
+
+// ProviderErrorMessage is the message of the provider's error, or "" when the response
+// body gave none.
+func (e *StatusError) ProviderErrorMessage() string { return e.errorMessage }
 
 // ImageInputUnsupported reports whether the provider explicitly rejected the
 // request because the selected endpoint does not support image input.

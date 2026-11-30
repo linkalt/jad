@@ -1036,28 +1036,6 @@ func (r *Runner) overflowRetryAllowed(ctx context.Context, err error, options Ru
 	return IsContextOverflow(err, settings.Overflow.Patterns)
 }
 
-// IsContextOverflow reports whether the provider's error contains one of patterns, ignoring
-// case. For a stream that ended with response.failed or an error event, only the provider's
-// error code and message are matched, not the response it echoed (its instructions and
-// tools may name a pattern); any other error is matched by its text.
-func IsContextOverflow(err error, patterns []string) bool {
-	if err == nil {
-		return false
-	}
-	text := err.Error()
-	var failed *ResponseFailedError
-	if errors.As(err, &failed) {
-		text = failed.Detail
-	}
-	text = strings.ToLower(text)
-	for _, pattern := range patterns {
-		if pattern = strings.ToLower(strings.TrimSpace(pattern)); pattern != "" && strings.Contains(text, pattern) {
-			return true
-		}
-	}
-	return false
-}
-
 // compactForOverflow compacts the history with the automatic compaction settings, keeping
 // the latest turn whole (the run's own calls and results stay, so the model does not lose
 // the work it is doing), and reports whether the transcript was rewritten. When only that
@@ -1650,6 +1628,9 @@ type ResponseFailedError struct {
 	// top-level error, or of the error event itself; for an event that is not a JSON object,
 	// its whole text (it cannot be an echoed response). It is empty when the event has none.
 	Detail string
+	// Code and Type are the provider's own error code and type, taken from the same error
+	// object as Detail ("" when it has none, or is not an object).
+	Code, Type string
 }
 
 func (e *ResponseFailedError) Error() string { return e.message }
@@ -1667,41 +1648,66 @@ func terminalFailureError(raw []byte, eventType string) error {
 	if !exists {
 		details, _ = json.Marshal(eventType)
 	}
-	return &ResponseFailedError{message: prefix + string(details), Detail: failureDetail(fields)}
+	detail, code, errType := failureInfo(fields)
+	return &ResponseFailedError{message: prefix + string(details), Detail: detail, Code: code, Type: errType}
 }
 
-// failureDetail returns the code and message of a failed stream event's error: response.error,
-// then a top-level error (an object or a string), then the event's own code and message.
-func failureDetail(fields []rawObjectField) string {
+// failureInfo returns the detail (the type, code and message), the code and the type of a failed
+// stream event's error: response.error, then a top-level error (an object or a string), then
+// the event's own fields.
+func failureInfo(fields []rawObjectField) (detail, code, errType string) {
 	if response, exists := rawField(fields, "response"); exists {
 		if responseFields, err := decodeJSONObject(response); err == nil {
 			if errorRaw, exists := rawField(responseFields, "error"); exists {
-				if detail := errorObjectDetail(errorRaw); detail != "" {
-					return detail
+				if detail, code, errType = errorObjectInfo(errorRaw); detail != "" {
+					return detail, code, errType
 				}
 			}
 		}
 	}
 	if errorRaw, exists := rawField(fields, "error"); exists {
-		if detail := errorObjectDetail(errorRaw); detail != "" {
-			return detail
+		if detail, code, errType = errorObjectInfo(errorRaw); detail != "" {
+			return detail, code, errType
 		}
 	}
-	return errorFieldsDetail(fields)
+	return errorFieldsDetail(fields), errorFieldString(fields, "code"), errorFieldType(fields)
 }
 
-// errorObjectDetail returns "<code> <message>" of an error object, or the error itself
-// when it is a string.
-func errorObjectDetail(raw json.RawMessage) string {
+// errorObjectInfo is errorFieldsDetail of an error object, with its code and type; a bare string
+// is the detail alone.
+func errorObjectInfo(raw json.RawMessage) (detail, code, errType string) {
 	var text string
 	if err := json.Unmarshal(raw, &text); err == nil {
-		return text
+		return text, "", ""
 	}
 	fields, err := decodeJSONObject(raw)
 	if err != nil {
+		return "", "", ""
+	}
+	return errorFieldsDetail(fields), errorFieldString(fields, "code"), errorFieldType(fields)
+}
+
+// errorFieldString is the string value of key, or "" when it is absent or not a string.
+func errorFieldString(fields []rawObjectField, key string) string {
+	raw, exists := rawField(fields, key)
+	if !exists {
 		return ""
 	}
-	return errorFieldsDetail(fields)
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return ""
+	}
+	return strings.TrimSpace(value)
+}
+
+// errorFieldType is the "type" of an error object, except the event's own type ("error",
+// "response.failed"), which names the event and not the provider's error.
+func errorFieldType(fields []rawObjectField) string {
+	value := errorFieldString(fields, "type")
+	if value == "error" || strings.HasPrefix(value, "response.") {
+		return ""
+	}
+	return value
 }
 
 func errorFieldsDetail(fields []rawObjectField) string {
