@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -341,5 +342,62 @@ func TestMCPStdioServersStartThroughTheCommandWrapper(t *testing.T) {
 	}
 	if len(wrapped) != 2 {
 		t.Fatalf("wrapped = %q, want a second start for the new wrapper", wrapped)
+	}
+}
+
+// A wrapper's extra files (a sandbox's pinned binds) reach the server from fd 3 on, and the
+// manager closes its own copies once the server started or failed to start.
+func TestMCPStdioServerGetsTheWrappersExtraFiles(t *testing.T) {
+	directory := t.TempDir()
+	configPath := filepath.Join(directory, "probe.json")
+	config, _ := json.Marshal(map[string]any{
+		"transport":  map[string]any{"type": "stdio", "command": mustExecutable(t), "args": []string{"-test.run=^TestMCPClientFeaturesFixtureProcess$"}, "cwd": directory, "env": map[string]string{clientFeaturesFixtureEnvironment: "1"}},
+		"timeout_ms": 10_000,
+	})
+	if err := os.WriteFile(configPath, config, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh program")
+	}
+	source := filepath.Join(directory, "source.txt")
+	if err := os.WriteFile(source, []byte("fd-three"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(directory, "copied.txt")
+	var given []*os.File
+	wrap := func(file string) CommandWrapper {
+		return func(program string, args []string, cwd string) (CommandLaunch, error) {
+			extra, err := os.Open(source)
+			if err != nil {
+				return CommandLaunch{}, err
+			}
+			given = append(given, extra)
+			script := `cat <&3 > '` + copied + `'; exec "$@"`
+			return CommandLaunch{File: file, Argv0: "sandbox", Args: append([]string{"-c", script, "sandbox", program}, args...), ExtraFiles: []*os.File{extra}}, nil
+		}
+	}
+	manager := NewManager(currentEnvironment())
+	defer manager.Close()
+	servers := []sessionfs.MCPServerReference{{ID: "probe", ConfigPath: configPath, Enabled: true}}
+	manager.SetCommandWrapper("files", wrap(shell))
+	if _, err := manager.LoadTools(context.Background(), servers, directory); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(copied); err != nil || string(got) != "fd-three" {
+		t.Fatalf("the server's fd 3 gave %q, %v", got, err)
+	}
+	manager.SetCommandWrapper("missing", wrap(filepath.Join(directory, "no-such-program")))
+	if _, err := manager.LoadTools(context.Background(), servers, directory); err == nil {
+		t.Fatal("a server whose program is missing started")
+	}
+	if len(given) != 2 {
+		t.Fatalf("%d starts, want 2", len(given))
+	}
+	for _, file := range given {
+		if err := file.Close(); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("the manager left a wrapper's file open: %v", err)
+		}
 	}
 }

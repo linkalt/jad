@@ -17,6 +17,7 @@ import (
 // client is tested over real pipes without any language server installed.
 func TestMain(m *testing.M) {
 	if os.Getenv("JAD_FAKE_LSP") != "" {
+		fakeLSPProbe()
 		runFakeLSP(os.Stdin, os.Stdout)
 		os.Exit(0)
 	}
@@ -32,6 +33,31 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(parent)
 	os.Exit(code)
+}
+
+// fakeLSPProbe writes JAD_FAKE_LSP_WRITE and reads JAD_FAKE_LSP_READ (each when set) as the
+// fake server starts, and records in JAD_FAKE_LSP_REPORT what worked: write=yes|no and
+// read=yes|no.
+func fakeLSPProbe() {
+	report := os.Getenv("JAD_FAKE_LSP_REPORT")
+	if report == "" {
+		return
+	}
+	answer := func(ok bool) string {
+		if ok {
+			return "yes"
+		}
+		return "no"
+	}
+	var lines []string
+	if path := os.Getenv("JAD_FAKE_LSP_WRITE"); path != "" {
+		lines = append(lines, "write="+answer(os.WriteFile(path, []byte("lsp"), 0o644) == nil))
+	}
+	if path := os.Getenv("JAD_FAKE_LSP_READ"); path != "" {
+		_, err := os.ReadFile(path)
+		lines = append(lines, "read="+answer(err == nil))
+	}
+	_ = os.WriteFile(report, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 }
 
 func runFakeLSP(in io.Reader, out io.Writer) {

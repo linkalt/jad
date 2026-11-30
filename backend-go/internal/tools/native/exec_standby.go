@@ -460,26 +460,29 @@ func startStandby(spawn standbySpawn) (*standbyProcess, error) {
 	if err != nil {
 		return fail(err)
 	}
-	launch, err := sandboxed(spawn.sandbox, spawn.sandboxPlace(), spawn.file, resolved, spawn.argv)
+	var extraFiles []*os.File
+	switch {
+	case spawn.gate:
+		extraFiles = []*os.File{codeReader}
+	case spawn.pipe == "":
+		// ExtraFiles[i] is fd 3+i in the child.
+		extraFiles = []*os.File{codeReader, controlWriter}
+	}
+	launch, err := sandboxed(spawn.sandbox, spawn.sandboxPlace(), spawn.file, resolved, spawn.argv, len(extraFiles))
 	if err != nil {
 		return fail(err)
 	}
+	// The sandbox's bind sources follow the shim's own files and are closed with the ends
+	// given to the child, or with everything on a failed start.
+	opened = append(opened, launch.bindFiles...)
 	command := newBashCommand(launch.configured, launch.resolved, launch.args...)
 	command.Dir = launch.dir
 	command.Env = spawn.environment
 	command.Stdin = stdinReader
 	command.Stdout = stdoutWriter
 	command.Stderr = stderrWriter
-	childEnds := []*os.File{stdoutWriter, stderrWriter, stdinReader}
-	switch {
-	case spawn.gate:
-		command.ExtraFiles = []*os.File{codeReader}
-		childEnds = append(childEnds, codeReader)
-	case spawn.pipe == "":
-		// ExtraFiles[i] is fd 3+i in the child.
-		command.ExtraFiles = []*os.File{codeReader, controlWriter}
-		childEnds = append(childEnds, codeReader, controlWriter)
-	}
+	command.ExtraFiles = launch.withExtraFiles(extraFiles)
+	childEnds := append([]*os.File{stdoutWriter, stderrWriter, stdinReader}, command.ExtraFiles...)
 	configureProcessGroup(command)
 	if err := command.Start(); err != nil {
 		return fail(err)

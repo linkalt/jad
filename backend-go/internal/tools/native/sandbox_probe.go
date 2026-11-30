@@ -25,15 +25,17 @@ func ProbeSandbox(ctx context.Context, sandbox *sessionfs.SandboxSettings, worki
 	if err != nil {
 		return fmt.Errorf("no program true to start in the sandbox: %w", err)
 	}
-	launch, err := sandboxed(sandbox, sandboxPlace{workspace: workingDir, cwd: workingDir}, "true", program, nil)
+	launch, err := sandboxed(sandbox, sandboxPlace{workspace: workingDir, cwd: workingDir}, "true", program, nil, 0)
 	if err != nil {
 		return fmt.Errorf("the sandbox program cannot be run: %w", err)
 	}
+	defer launch.Close()
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(sandbox.CheckTimeoutMs)*time.Millisecond)
 	defer cancel()
 	command := exec.CommandContext(ctx, launch.resolved, launch.args...)
 	command.Args[0] = launch.configured
 	command.Dir = launch.dir
+	command.ExtraFiles = launch.bindFiles
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 	// A timeout kills the whole group, so a wrapper's own children cannot keep stderr open.

@@ -183,7 +183,7 @@ func TestBwrapArgumentsOrderAndPlaceholders(t *testing.T) {
 	// The writable paths that do not exist ({cwd}/out, {home}/.cache) are left out, as
 	// --bind-try left them out; {git_common_dir} names no repository here.
 	place := sandboxPlace{workspace: root, cwd: root + "/sub"}
-	got := bwrapArguments(sandbox, place, sandboxExpander(place), nil, "bash", "/usr/bin/bash", []string{"-c", "true"})
+	got := bwrapArguments(sandbox, place, sandboxExpander(place), nil, nil, "bash", "/usr/bin/bash", []string{"-c", "true"})
 	want := []string{
 		"--die-with-parent", "--unshare-all", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
 		"--bind-try", root, root, "--tmpfs", tmpRoot, "--remount-ro", tmpRoot,
@@ -193,7 +193,7 @@ func TestBwrapArgumentsOrderAndPlaceholders(t *testing.T) {
 		t.Fatalf("arguments\n got %q\nwant %q", got, want)
 	}
 	sandbox.Network = true
-	if got := bwrapArguments(sandbox, place, sandboxExpander(place), nil, "bash", "/usr/bin/bash", nil); got[2] != "--share-net" {
+	if got := bwrapArguments(sandbox, place, sandboxExpander(place), nil, nil, "bash", "/usr/bin/bash", nil); got[2] != "--share-net" {
 		t.Fatalf("network true must keep the network: %q", got)
 	}
 }

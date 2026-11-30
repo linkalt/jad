@@ -125,7 +125,7 @@ func TestSandboxNetForwardRunsTheChildAndKeepsItsStatus(t *testing.T) {
 func TestBwrapArgumentsWithNetworkAllowCutTheNetworkAndStartTheForwarder(t *testing.T) {
 	sandbox := &sessionfs.SandboxSettings{Backend: sessionfs.SandboxBackendBwrap, Executable: "bwrap", NetworkAllow: []string{"pypi.org"}, ProxyPort: 3128}
 	place := sandboxPlace{workspace: t.TempDir(), cwd: t.TempDir()}
-	got := bwrapArguments(sandbox, place, sandboxExpander(place), &sandboxNetwork{socket: "/tmp/jad-netproxy-x/proxy.sock", forwarder: "/usr/local/bin/jad"}, "bash", "/usr/bin/bash", []string{"-c", "pip install x"})
+	got := bwrapArguments(sandbox, place, sandboxExpander(place), &sandboxNetwork{socket: "/tmp/jad-netproxy-x/proxy.sock", forwarder: "/usr/local/bin/jad"}, nil, "bash", "/usr/bin/bash", []string{"-c", "pip install x"})
 	joined := strings.Join(got, " ")
 	if slices.Contains(got, "--share-net") {
 		t.Fatalf("network_allow kept the network: %s", joined)

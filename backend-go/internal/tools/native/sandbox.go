@@ -48,6 +48,24 @@ type sandboxLaunch struct {
 	// process that joins an overlay run's holder, whose cwd may exist only in there (the
 	// holder sets it inside).
 	dir string
+	// bindFiles are the sources of the launch's pinned binds (sandboxBinds): the child gets
+	// them after the caller's own extra files (withExtraFiles). Close closes them once the
+	// child started, or did not.
+	bindFiles []*os.File
+}
+
+// withExtraFiles are the files the child gets from fd 3 on: the caller's own, then the
+// launch's bind sources.
+func (l sandboxLaunch) withExtraFiles(own []*os.File) []*os.File {
+	if len(l.bindFiles) == 0 {
+		return own
+	}
+	return append(slices.Clip(own), l.bindFiles...)
+}
+
+// Close closes the launch's bind sources in this process; the child keeps its own copies.
+func (l sandboxLaunch) Close() {
+	closeFiles(l.bindFiles)
 }
 
 // callSandbox is the sandbox the children tool starts for one call start in: the run's own
@@ -74,14 +92,21 @@ func callSandbox(tool string, configured *sessionfs.SandboxSettings, execution t
 // sandboxed returns how to start program (configured as configured, resolved to resolved)
 // with args: unchanged without a sandbox, otherwise the sandbox program with the child after
 // it. The child keeps its configured name as argv[0] under bwrap; a command backend sees the
-// resolved path.
-func sandboxed(sandbox *sessionfs.SandboxSettings, place sandboxPlace, configured, resolved string, args []string) (sandboxLaunch, error) {
-	launch, err := sandboxedLaunch(sandbox, place, configured, resolved, args)
+// resolved path. extraFiles is the number of files the caller gives the child from fd 3 on
+// (sandboxBindsByName: it can give none, so bwrap binds by name); a bwrap launch's bind
+// sources follow them (sandboxLaunch.bindFiles), and the caller closes them (Close).
+func sandboxed(sandbox *sessionfs.SandboxSettings, place sandboxPlace, configured, resolved string, args []string, extraFiles int) (sandboxLaunch, error) {
+	holder := holderFor(place.workspace)
+	if holder != nil {
+		// Names in an overlay run resolve in its holder's mount, not where jad opens files.
+		extraFiles = sandboxBindsByName
+	}
+	launch, err := sandboxedLaunch(sandbox, place, configured, resolved, args, extraFiles)
 	if err != nil {
 		return sandboxLaunch{}, err
 	}
 	launch.dir = place.cwd
-	if holder := holderFor(place.workspace); holder != nil {
+	if holder != nil {
 		// An overlay run: every process of the run, sandboxed or not, starts in its holder.
 		return joinHolder(holder, place.cwd, launch)
 	}
@@ -89,7 +114,7 @@ func sandboxed(sandbox *sessionfs.SandboxSettings, place sandboxPlace, configure
 }
 
 // sandboxedLaunch is sandboxed without an overlay run's holder.
-func sandboxedLaunch(sandbox *sessionfs.SandboxSettings, place sandboxPlace, configured, resolved string, args []string) (sandboxLaunch, error) {
+func sandboxedLaunch(sandbox *sessionfs.SandboxSettings, place sandboxPlace, configured, resolved string, args []string, extraFiles int) (sandboxLaunch, error) {
 	if sandbox == nil {
 		return sandboxLaunch{configured: configured, resolved: resolved, args: args}, nil
 	}
@@ -161,7 +186,17 @@ func sandboxedLaunch(sandbox *sessionfs.SandboxSettings, place sandboxPlace, con
 			}
 			network = &sandboxNetwork{socket: socket, forwarder: forwarder}
 		}
-		return sandboxLaunch{configured: sandbox.Executable, resolved: program, args: bwrapArguments(sandbox, place, expand, network, configured, resolved, args)}, nil
+		binds := newSandboxBinds(extraFiles)
+		arguments := bwrapArguments(sandbox, place, expand, network, binds, configured, resolved, args)
+		if binds != nil && binds.err != nil {
+			binds.close()
+			return sandboxLaunch{}, binds.err
+		}
+		launch := sandboxLaunch{configured: sandbox.Executable, resolved: program, args: arguments}
+		if binds != nil {
+			launch.bindFiles = binds.files
+		}
+		return launch, nil
 	}
 }
 
@@ -177,8 +212,9 @@ type sandboxNetwork struct {
 // the fixed rules (sandboxFixedRules), the hidden paths covered, every namespace new (the
 // network kept only with network true), and the child killed if bwrap dies. A read, writable
 // or hidden path that does not exist is left out. A later argument wins over an earlier one
-// for the same path.
-func bwrapArguments(sandbox *sessionfs.SandboxSettings, place sandboxPlace, expand func(string) string, network *sandboxNetwork, configured, resolved string, args []string) []string {
+// for the same path. The writable roots and the fixed rules' binds are pinned by binds (nil:
+// bound by name); its err says one could not be.
+func bwrapArguments(sandbox *sessionfs.SandboxSettings, place sandboxPlace, expand func(string) string, network *sandboxNetwork, binds *sandboxBinds, configured, resolved string, args []string) []string {
 	arguments := []string{"--die-with-parent", "--unshare-all"}
 	if sandbox.Network {
 		arguments = append(arguments, "--share-net")
@@ -206,10 +242,10 @@ func bwrapArguments(sandbox *sessionfs.SandboxSettings, place sandboxPlace, expa
 	}
 	arguments = append(arguments, "--dev", "/dev", "--proc", "/proc")
 	for _, path := range writable {
-		arguments = append(arguments, "--bind-try", path, path)
+		arguments = binds.writableRoot(arguments, path)
 	}
 	visible := func(path string) bool { return whole || sandboxVisible(path, readable, writable) }
-	arguments = append(arguments, bwrapRuleArguments(sandboxFixedRules(place, writable, sandbox, sandboxWritableCandidates(writes, expand), visible))...)
+	arguments = append(arguments, bwrapRuleArguments(sandboxFixedRules(place, writable, sandbox, sandboxWritableCandidates(writes, expand), visible), binds)...)
 	for _, path := range sandbox.HidePaths {
 		path = expand(path)
 		info, err := statInRun(path)
@@ -360,18 +396,22 @@ func sandboxPathList(paths []string) string {
 
 // SandboxCommand returns how to start program (as found on the PATH) with args inside
 // sandbox from cwd, for a caller outside this package (an MCP stdio server): the file to
-// run, the name it runs as (argv[0]), its arguments and the folder it starts in on the host.
-// Without a sandbox they are the program's own and cwd. When workspace is an overlay run's
-// worktree the process joins the run's holder, with or without a sandbox, and starts from
-// the host's root (the holder sets cwd inside).
-func SandboxCommand(sandbox *sessionfs.SandboxSettings, workspace, cwd, program string, args []string) (string, string, []string, string, error) {
+// run, the name it runs as (argv[0]), its arguments, the folder it starts in on the host and
+// the files it gets from fd 3 on (the sandbox's pinned binds), which the caller closes once
+// the process started or failed to. Without a sandbox they are the program's own, cwd and
+// none. When workspace is an overlay run's worktree the process joins the run's holder, with
+// or without a sandbox, and starts from the host's root (the holder sets cwd inside). Such a
+// server never writes the profile's data folder (WS-02): it serves the whole session, not
+// one of the profile's own calls, so the sandbox's ProfileData is cleared; the other
+// profiles' folders stay hidden and the profile's own read-only.
+func SandboxCommand(sandbox *sessionfs.SandboxSettings, workspace, cwd, program string, args []string) (string, string, []string, string, []*os.File, error) {
 	resolved, err := exec.LookPath(program)
 	if err != nil {
-		return "", "", nil, "", err
+		return "", "", nil, "", nil, err
 	}
-	launch, err := sandboxed(sandbox, sandboxPlace{workspace: workspace, cwd: cwd}, program, resolved, args)
+	launch, err := sandboxed(sandbox.WithoutProfileData(), sandboxPlace{workspace: workspace, cwd: cwd}, program, resolved, args, 0)
 	if err != nil {
-		return "", "", nil, "", err
+		return "", "", nil, "", nil, err
 	}
-	return launch.resolved, launch.configured, launch.args, launch.dir, nil
+	return launch.resolved, launch.configured, launch.args, launch.dir, launch.bindFiles, nil
 }

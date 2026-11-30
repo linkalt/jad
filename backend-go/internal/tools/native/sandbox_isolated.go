@@ -212,7 +212,8 @@ func collectLauncher(execution tools.ExecutionContext, tree *worktree.Tree) work
 		if err != nil {
 			return worktree.Launch{}, err
 		}
-		launch, err := sandboxed(&sandbox, executionPlace(execution, dir, tmp), git, resolved, args)
+		// worktree.Launch hands the git process no files: its binds go by name.
+		launch, err := sandboxed(&sandbox, executionPlace(execution, dir, tmp), git, resolved, args, sandboxBindsByName)
 		if err != nil {
 			return worktree.Launch{}, err
 		}

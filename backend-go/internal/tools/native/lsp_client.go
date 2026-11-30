@@ -139,13 +139,16 @@ func startLSPClient(ctx context.Context, server sessionfs.NativeLSPServer, root 
 	if err != nil {
 		return nil, fmt.Errorf("the language server %s (%s) cannot be run: %w", server.Name, server.Command[0], err)
 	}
-	launch, err := sandboxed(sandbox, place, server.Command[0], program, server.Command[1:])
+	launch, err := sandboxed(sandbox, place, server.Command[0], program, server.Command[1:], 0)
 	if err != nil {
 		return nil, fmt.Errorf("start the language server %s in the sandbox: %w", server.Name, err)
 	}
+	// Closed at once after the start below; this covers the ways out before it.
+	defer launch.Close()
 	command := exec.Command(launch.resolved, launch.args...)
 	command.Args[0] = launch.configured
 	command.Dir = launch.dir
+	command.ExtraFiles = launch.bindFiles
 	command.Env = environmentWithoutServerToken()
 	for name, value := range server.Env {
 		command.Env = append(command.Env, name+"="+value)
@@ -161,7 +164,10 @@ func startLSPClient(ctx context.Context, server sessionfs.NativeLSPServer, root 
 	}
 	tail := &lspTail{}
 	command.Stderr = tail
-	if err := command.Start(); err != nil {
+	err = command.Start()
+	// The server has its own copies of the sandbox's bind sources now.
+	launch.Close()
+	if err != nil {
 		return nil, fmt.Errorf("start the language server %s: %w", server.Name, err)
 	}
 	client := &lspClient{

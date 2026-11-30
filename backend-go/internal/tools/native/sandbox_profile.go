@@ -130,7 +130,7 @@ func sandboxProfileRules(sandbox *sessionfs.SandboxSettings, visible func(string
 				continue
 			}
 			kept = append(kept, path)
-			rule.keep = append(rule.keep, sandboxKeep{path: path, write: path == data})
+			rule.keep = append(rule.keep, sandboxKeep{path: path, write: path == data, root: real})
 		}
 		rules = append(rules, rule)
 	}

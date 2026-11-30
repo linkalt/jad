@@ -221,12 +221,14 @@ type Manager struct {
 // CommandLaunch is how a CommandWrapper starts a stdio server: the file to run, its argv[0]
 // and arguments, and the folder the process starts in on the host. An empty Dir keeps the
 // server's own cwd; a process that joins an overlay run's mount starts from the host's root
-// and has its cwd set inside.
+// and has its cwd set inside. ExtraFiles are the server's files from fd 3 on (a sandbox's
+// pinned binds); the manager closes them once the server started or failed to.
 type CommandLaunch struct {
-	File  string
-	Argv0 string
-	Args  []string
-	Dir   string
+	File       string
+	Argv0      string
+	Args       []string
+	Dir        string
+	ExtraFiles []*os.File
 }
 
 // CommandWrapper returns how to start a stdio server's program with args from cwd.
@@ -519,6 +521,9 @@ func (m *Manager) getConnection(ctx context.Context, server sessionfs.MCPServerR
 	var stdioCommand *exec.Cmd
 	var stdioKiller *stdioKill
 	var stored *storedOAuth
+	// launchFiles are the wrapper's files for the server, closed here once Connect started
+	// it (the server has its own copies) or failed to.
+	var launchFiles []*os.File
 	if config.transport.stdio != nil {
 		stdio := config.transport.stdio
 		command, err := commandWithEnvironmentPath(stdio.command, stdio.env)
@@ -537,6 +542,8 @@ func (m *Manager) getConnection(ctx context.Context, server sessionfs.MCPServerR
 			if launch.Dir != "" {
 				dir = launch.Dir
 			}
+			cmd.ExtraFiles = launch.ExtraFiles
+			launchFiles = launch.ExtraFiles
 		}
 		cmd.Dir = dir
 		cmd.Env = environmentSlice(stdio.env)
@@ -584,6 +591,9 @@ func (m *Manager) getConnection(ctx context.Context, server sessionfs.MCPServerR
 		stopKill = context.AfterFunc(connectCtx, stdioKiller.kill)
 	}
 	clientSession, err := client.Connect(connectCtx, transport, nil)
+	for _, file := range launchFiles {
+		_ = file.Close()
+	}
 	if !stopKill() && err == nil {
 		// The connect ended after it was cancelled: the server was killed with it.
 		err = connectCtx.Err()

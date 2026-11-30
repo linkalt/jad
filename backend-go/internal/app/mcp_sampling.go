@@ -57,10 +57,10 @@ func mcpSandboxWrapper(config sessionfs.SessionConfig) (string, mcpclient.Comman
 // without a sandbox.
 func sandboxCommandWrapper(sandbox *sessionfs.SandboxSettings, workspace string) mcpclient.CommandWrapper {
 	return func(program string, args []string, cwd string) (mcpclient.CommandLaunch, error) {
-		file, argv0, arguments, dir, err := native.SandboxCommand(sandbox, workspace, cwd, program, args)
+		file, argv0, arguments, dir, extraFiles, err := native.SandboxCommand(sandbox, workspace, cwd, program, args)
 		if err != nil {
 			return mcpclient.CommandLaunch{}, err
 		}
-		return mcpclient.CommandLaunch{File: file, Argv0: argv0, Args: arguments, Dir: dir}, nil
+		return mcpclient.CommandLaunch{File: file, Argv0: argv0, Args: arguments, Dir: dir, ExtraFiles: extraFiles}, nil
 	}
 }

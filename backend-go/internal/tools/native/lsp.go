@@ -152,7 +152,9 @@ func executeLSP(ctx context.Context, arguments map[string]any, settings sessionf
 	root := resolved.workspaceRoot
 	// The server is a child of the call like exec's: with sandbox.tools listing lsp it starts
 	// in the run's sandbox (its plan-mode form in plan mode), one server per sandbox.
-	sandbox := callSandbox("lsp", settings.Sandbox, execution)
+	// The server outlives the call and serves every later one, so it never writes the
+	// profile's data folder (WS-02); the profiles' folders stay hidden or read-only.
+	sandbox := callSandbox("lsp", settings.Sandbox, execution).WithoutProfileData()
 	tmp, err := callTempDir(sandbox, execution)
 	if err != nil {
 		return sandboxTempErrorResult(err), nil

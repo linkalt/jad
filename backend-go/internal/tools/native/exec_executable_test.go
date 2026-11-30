@@ -57,7 +57,7 @@ func bindCount(arguments []string, path string) int {
 }
 
 func bwrapFor(sandbox *sessionfs.SandboxSettings, place sandboxPlace, network *sandboxNetwork) []string {
-	return bwrapArguments(sandbox, place, sandboxExpander(place), network, "bash", "/usr/bin/bash", []string{"-c", "true"})
+	return bwrapArguments(sandbox, place, sandboxExpander(place), network, nil, "bash", "/usr/bin/bash", []string{"-c", "true"})
 }
 
 func TestSandboxWithExecutableBindsAndReadsOnlyTheBinaryUnderRestrictedReads(t *testing.T) {

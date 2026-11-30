@@ -151,13 +151,13 @@ func TestSandboxedStartRefusesAWritePathIntoTheProfileState(t *testing.T) {
 	for _, paths := range [][]string{{"{workspace}", link}, {filepath.Join(link, "tools")}, {"{workspace}/out"}} {
 		sandbox := bwrapSandbox()
 		sandbox.WritablePaths = paths
-		if _, err := sandboxed(sandbox, place, "true", "/bin/true", nil); err == nil || !strings.Contains(err.Error(), "write.paths entry") || !strings.Contains(err.Error(), "lies in {profile_state}") {
+		if _, err := sandboxed(sandbox, place, "true", "/bin/true", nil, 0); err == nil || !strings.Contains(err.Error(), "write.paths entry") || !strings.Contains(err.Error(), "lies in {profile_state}") {
 			t.Errorf("%v: %v", paths, err)
 		}
 	}
 	sandbox := bwrapSandbox()
 	sandbox.Executable = "/nonexistent/bwrap"
-	if _, err := sandboxed(sandbox, place, "true", "/bin/true", nil); err == nil || strings.Contains(err.Error(), "profile_state") {
+	if _, err := sandboxed(sandbox, place, "true", "/bin/true", nil, 0); err == nil || strings.Contains(err.Error(), "profile_state") {
 		t.Fatalf("{workspace} holding the state folder: %v", err)
 	}
 	// exec fails to start the command (spawn_failed) and runs nothing; without the link it runs.

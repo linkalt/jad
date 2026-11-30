@@ -244,6 +244,8 @@ type sandboxKeep struct {
 	write bool
 	// inner are writable folders inside a read-only keep, bound read-write again.
 	inner []string
+	// root, when set, is the hidden folder path is opened below (openBindSourceBelow).
+	root string
 }
 
 // sandboxFixedRules are the fixed rules for one call, given the folders the sandbox binds
@@ -607,31 +609,32 @@ func workspaceGitDir(workspace, common string) string {
 }
 
 // bwrapRuleArguments are the bwrap arguments of the fixed rules.
-func bwrapRuleArguments(rules []sandboxRule) []string {
+// Each bind of an existing path is pinned by binds (nil: bound by name).
+func bwrapRuleArguments(rules []sandboxRule, binds *sandboxBinds) []string {
 	var arguments []string
 	for _, rule := range rules {
 		switch rule.kind {
 		case sandboxPin:
-			arguments = append(arguments, "--bind", rule.path, rule.path)
+			arguments = binds.bind(arguments, true, rule.path, rule.dir)
 		case sandboxReadOnly:
 			if rule.missing {
 				arguments = append(arguments, "--tmpfs", rule.path, "--remount-ro", rule.path)
 			} else {
-				arguments = append(arguments, "--ro-bind", rule.path, rule.path)
+				arguments = binds.bind(arguments, false, rule.path, rule.dir)
 			}
 			for _, inner := range rule.inner {
-				arguments = append(arguments, "--bind", inner, inner)
+				arguments = binds.bind(arguments, true, inner, false)
 			}
 		case sandboxHide:
 			arguments = append(arguments, "--tmpfs", rule.path)
 			for _, keep := range rule.keep {
 				if keep.write {
-					arguments = append(arguments, "--bind", keep.path, keep.path)
+					arguments = binds.keep(arguments, true, keep)
 					continue
 				}
-				arguments = append(arguments, "--ro-bind", keep.path, keep.path)
+				arguments = binds.keep(arguments, false, keep)
 				for _, inner := range keep.inner {
-					arguments = append(arguments, "--bind", inner, inner)
+					arguments = binds.bind(arguments, true, inner, false)
 				}
 			}
 			arguments = append(arguments, "--remount-ro", rule.path)

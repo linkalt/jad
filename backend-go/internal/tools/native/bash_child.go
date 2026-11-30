@@ -124,7 +124,7 @@ func runBashCommand(ctx context.Context, request bashChildRequest) bashChildResu
 	resolvedFile, err := resolveBashExecutable(request.file, request.environment, request.cwd)
 	var launch sandboxLaunch
 	if err == nil {
-		launch, err = sandboxed(request.sandbox, sandboxPlace{workspace: request.workspace, cwd: request.cwd, tmp: request.tmp, sessionDir: request.sessionDir, workspaceDir: request.workspaceDir, profileState: request.profileState}, request.file, resolvedFile, request.args)
+		launch, err = sandboxed(request.sandbox, sandboxPlace{workspace: request.workspace, cwd: request.cwd, tmp: request.tmp, sessionDir: request.sessionDir, workspaceDir: request.workspaceDir, profileState: request.profileState}, request.file, resolvedFile, request.args, len(request.extraFiles))
 	}
 	if err != nil {
 		_ = stdoutReader.Close()
@@ -138,7 +138,9 @@ func runBashCommand(ctx context.Context, request bashChildRequest) bashChildResu
 	command.Env = request.environment
 	command.Stdout = stdoutWriter
 	command.Stderr = stderrWriter
-	command.ExtraFiles = request.extraFiles
+	command.ExtraFiles = launch.withExtraFiles(request.extraFiles)
+	// Closed at once after the start below; this covers the ways out before it.
+	defer launch.Close()
 	// An own pipe, not exec's copier: Wait must never block on a descendant that
 	// keeps the read end open and never reads it.
 	var stdinReader, stdinWriter *os.File
@@ -158,7 +160,10 @@ func runBashCommand(ctx context.Context, request bashChildRequest) bashChildResu
 		defer stdinWriter.Close()
 	}
 	configureProcessGroup(command)
-	if err := command.Start(); err != nil {
+	err = command.Start()
+	// The child has its own copies of the sandbox's bind sources now.
+	launch.Close()
+	if err != nil {
 		_ = stdoutReader.Close()
 		_ = stdoutWriter.Close()
 		_ = stderrReader.Close()
