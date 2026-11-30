@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +38,11 @@ type subagentProvider struct {
 	childFails int
 	// childFailFirst makes the first this-many child requests answer 503; later ones work.
 	childFailFirst int
+	// childRejectAt, when non-zero, makes that child request (counting from 1) answer with
+	// childRejectStatus and the JSON body childRejectBody; the others are answered as usual.
+	childRejectAt     int
+	childRejectStatus int
+	childRejectBody   string
 	// childBlocks makes every child request wait until the client goes away. The
 	// channels are created by the test before the run starts.
 	childBlocks bool
@@ -239,6 +245,12 @@ func (p *subagentProvider) handler(t *testing.T) http.Handler {
 
 		if fail {
 			http.Error(w, `{"error":{"message":"child provider down","type":"server_error"}}`, status)
+			return
+		}
+		if body.Model == "child-model" && p.childRejectAt != 0 && childRequest == p.childRejectAt {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(p.childRejectStatus)
+			_, _ = w.Write([]byte(p.childRejectBody))
 			return
 		}
 		var events []string
@@ -541,6 +553,9 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	delete(agentSetting, "__leaf_budget")
 	sessionExtra, _ := agentSetting["__session"].(map[string]any)
 	delete(agentSetting, "__session")
+	// __logs is a buffer the service's logger writes to.
+	logs, _ := agentSetting["__logs"].(*lockedBuffer)
+	delete(agentSetting, "__logs")
 	// __session_toolset adds keys (hooks) to the session's own toolset file.
 	sessionToolset, _ := agentSetting["__session_toolset"].(map[string]any)
 	delete(agentSetting, "__session_toolset")
@@ -837,6 +852,9 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	})
 	if err != nil {
 		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if logs != nil {
+		config.HTTP.Logger = slog.New(slog.NewTextHandler(logs, nil))
 	}
 	var service *Service
 	var api *httptest.Server

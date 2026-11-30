@@ -205,7 +205,7 @@ func TestAutomaticCompactionInARunRollsTheAppendBackupByAppendLimit(t *testing.T
 // today the value has no file to act on; this pins that the settings agree.
 func TestSubagentCompactionSettingsCarryTheAppendLimit(t *testing.T) {
 	base := sessionfs.SessionConfig{Compaction: sessionfs.Compaction{TurnType: "assistant_final", KeepTurns: 1, BackupMode: "append", AppendLimit: 7}}
-	settings := compactionFor(base, sessionfs.NativeSubagentAgent{})
+	settings := compactionFor(base, sessionfs.NativeSubagentAgent{}, nil, "")
 	if settings.AppendLimit != 7 || settings.BackupMode != "append" {
 		t.Fatalf("sub-agent compaction settings = %+v", settings)
 	}

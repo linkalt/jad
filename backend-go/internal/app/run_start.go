@@ -241,6 +241,8 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 	// memory, for as long as the run goes; the transcript is written as it always is.
 	live, endLive := liveSubagentSteps.register(config.NativeSubagent.StorageDir, spec.CallID, defaultSubagentSnapshotLimits.steps)
 	defer endLive()
+	// reference is the calling session's, which the child's overflow compactions are logged under.
+	reference, _, _ := strings.Cut(spec.Execution.SessionKey, "\x00")
 	result, runErr := runner.Run(ctx, spec.Input, session.RunOptions{
 		Metadata:             &preferences,
 		InputMeta:            transcript.InputMeta{Settings: childRequestedSettings(base, agent, catalogIDs)},
@@ -255,7 +257,7 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 		LeafBudget:           r.leafBudget,
 		Budget:               ownBudget,
 		BudgetCheck:          budgetCheck,
-		AutomaticCompaction:  compactionFor(base, agent),
+		AutomaticCompaction:  compactionFor(base, agent, r.logger, reference),
 		CompactHistory:       compactWhileWorking(store),
 		OnEvent: func(event responses.Event) error {
 			live.Event(event.Raw)

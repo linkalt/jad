@@ -47,6 +47,7 @@ func TestSubagentProviderNamedInlineAndNested(t *testing.T) {
 			TimeoutMS:               30000,
 			AutoCompaction:          true,
 			HasAutoCompaction:       true,
+			HasOverflowCompaction:   true,
 			CompactionTriggerTokens: 2000,
 			Isolation:               "worktree",
 			IsolationBase:           "working",
@@ -118,6 +119,9 @@ func TestSubagentProviderNamedInlineAndNested(t *testing.T) {
 		}
 		if snap["description"] != "Reviews diffs" || snap["isolation"] != "worktree" || snap["max_tool_rounds"] != float64(12) {
 			t.Fatalf("subagent.json fields = %v", snap)
+		}
+		if got, ok := snap["overflow_compaction"]; !ok || got != false {
+			t.Fatalf("subagent.json overflow_compaction = %v (present %v), want false", got, ok)
 		}
 	})
 

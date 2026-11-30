@@ -49,7 +49,7 @@ const (
 
 var (
 	nativeSubagentKeys      = []string{"agents", "agents_dir", "agents_dir_missing_ok", "agents_dir_override", "result_max_bytes", "max_concurrent", "list_max_bytes", "keep_finished", "max_queued", "max_queue_wait_ms", "persist_runs", "delete_transcripts", "deny_agents", "changed_files_max", "max_tags", "max_tag_chars", "background_writers", "max_background_writers", "max_depth", "max_runs_per_root", "max_runs_per_session", "storage_dir", "remote_timeout_ms", "default_wait_ms", "worktree", "model_choice", "sandbox_choice"}
-	nativeSubagentAgentKeys = []string{"description", "model", "tools", "toolset", "instructions", "prompt_documents", "max_tool_rounds", "max_run_tokens", "timeout_ms", "auto_compaction", "compaction_trigger_tokens", "isolation", "sandbox"}
+	nativeSubagentAgentKeys = []string{"description", "model", "tools", "toolset", "instructions", "prompt_documents", "max_tool_rounds", "max_run_tokens", "timeout_ms", "auto_compaction", "compaction_trigger_tokens", "overflow_compaction", "isolation", "sandbox"}
 	subagentNamePattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 )
 
@@ -237,6 +237,15 @@ type NativeSubagentAgent struct {
 	// CompactionTriggerTokens is the input size, in tokens, at which this agent's child
 	// compacts its own transcript. Zero means the session's compaction.trigger_tokens.
 	CompactionTriggerTokens int64
+	// HasOverflowCompaction is true when overflow_compaction is written; OverflowCompaction is
+	// its value: whether this agent's child compacts and sends a round again when the provider
+	// refuses it for being over the context window (compaction.overflow, with the session's
+	// max_attempts, patterns and tool_output_max_bytes). Absent, the child follows the
+	// session's compaction.overflow.enabled. Either way it needs the child's automatic
+	// compaction to be on. Left out of JSON when unset, so the fingerprint of an agent without
+	// the key is what it was before the key existed.
+	OverflowCompaction    bool `json:",omitempty"`
+	HasOverflowCompaction bool `json:",omitempty"`
 	// Isolation is SubagentIsolationWorktree for an agent whose runs work in a git worktree
 	// of their own, and empty otherwise. It is left out of JSON when empty, so the
 	// fingerprint of an agent without it is what it was before the key existed.
@@ -609,6 +618,9 @@ func buildNativeSubagentAgent(name string, fields map[string]json.RawMessage, so
 		return NativeSubagentAgent{}, err
 	}
 	if agent.CompactionTriggerTokens, err = configuredInteger(fields, "compaction_trigger_tokens", 0, 1, maxCompactionTriggerTokens, settingPath, section); err != nil {
+		return NativeSubagentAgent{}, err
+	}
+	if agent.OverflowCompaction, agent.HasOverflowCompaction, err = optionalSubagentBool(fields, "overflow_compaction", settingPath, section); err != nil {
 		return NativeSubagentAgent{}, err
 	}
 	if agent.HasAutoCompaction && !agent.AutoCompaction && agent.CompactionTriggerTokens > 0 {

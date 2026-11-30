@@ -129,7 +129,7 @@ What these files do:
 | Text | `description`, `instructions`, `prompt_documents` | `description`, `instructions`, `prompt_documents`, `prompt_role`, `name` |
 | Model | `model` | `models`, `model_default` |
 | Tools | `tools`, `toolset` | `tools`, `toolset` (one or several) |
-| Limits | `max_tool_rounds`, `max_run_tokens`, `timeout_ms`, `auto_compaction`, `compaction_trigger_tokens` | `settings` (the full session settings, including compaction and run limits) |
+| Limits | `max_tool_rounds`, `max_run_tokens`, `timeout_ms`, `auto_compaction`, `compaction_trigger_tokens`, `overflow_compaction` | `settings` (the full session settings, including compaction and run limits) |
 | Environment | `sandbox`, `isolation` | `settings.sandbox` (isolation inside it) |
 
 ### 2.5 Why nesting is hard today

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -112,7 +113,13 @@ func (r *Resolver) subagentStopHook(ctx context.Context, spec RunSpec, outcome R
 // compactionFor is the automatic compaction of one child. The agent's own trigger and
 // switch win; what it leaves out comes from the session's compaction settings, so a
 // cheap model can compact at a different size than the master.
-func compactionFor(base sessionfs.SessionConfig, agent sessionfs.NativeSubagentAgent) *session.AutomaticCompactionSettings {
+//
+// The overflow recovery (compaction.overflow) is the session's, switched by the agent's
+// overflow_compaction: absent follows compaction.overflow.enabled, false turns it off for the
+// child, true turns it on with the session's max_attempts, patterns and tool_output_max_bytes.
+// It only runs while Enabled is true, as for the session itself: the agent's auto_compaction
+// (or the session's compaction.auto_enabled) still decides that.
+func compactionFor(base sessionfs.SessionConfig, agent sessionfs.NativeSubagentAgent, logger *slog.Logger, reference string) *session.AutomaticCompactionSettings {
 	compaction := base.Compaction
 	enabled := compaction.AutoEnabled
 	if agent.CompactionTriggerTokens > 0 {
@@ -122,6 +129,15 @@ func compactionFor(base sessionfs.SessionConfig, agent sessionfs.NativeSubagentA
 	if agent.HasAutoCompaction {
 		enabled = agent.AutoCompaction
 	}
+	var overflow *session.OverflowSettings
+	if !agent.HasOverflowCompaction || agent.OverflowCompaction {
+		// overflowSettings reads base.Compaction.Overflow, whose Enabled the agent's true
+		// sets on this copy of the configuration.
+		if agent.HasOverflowCompaction {
+			base.Compaction.Overflow.Enabled = true
+		}
+		overflow = overflowSettings(base, logger, reference)
+	}
 	return &session.AutomaticCompactionSettings{
 		Enabled:       enabled,
 		TriggerTokens: compaction.TriggerTokens,
@@ -130,15 +146,17 @@ func compactionFor(base sessionfs.SessionConfig, agent sessionfs.NativeSubagentA
 		KeepToolPairs: compaction.KeepToolPairs,
 		BackupMode:    compaction.BackupMode,
 		AppendLimit:   compaction.AppendLimit,
+		Overflow:      overflow,
 	}
 }
 
-// compactWhileWorking compacts only a round that asked for tools. After a final answer
-// the child is done, and compacting would empty its messages.jsonl, which a restart
-// reads to restore the run's answer.
+// compactWhileWorking compacts a round that asked for tools, and an overflow compaction,
+// which keeps the run's own turn whole. After a final answer the child is done, and
+// compacting would empty its messages.jsonl, which a restart reads to restore the run's
+// answer; an overflow compaction cannot, as it never drops the latest turn.
 func compactWhileWorking(store *transcript.TurnStore) func(transcript.CompactionOptions) (transcript.CompactionResult, error) {
 	return func(options transcript.CompactionOptions) (transcript.CompactionResult, error) {
-		if options.PreserveResponseID == "" {
+		if options.PreserveResponseID == "" && !options.KeepLatestTurn {
 			return transcript.CompactionResult{}, nil
 		}
 		return store.CompactHistory(options)

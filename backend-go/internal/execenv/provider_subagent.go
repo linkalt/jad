@@ -51,6 +51,7 @@ type subagentSnapshot struct {
 	TimeoutMS               int64                      `json:"timeout_ms,omitempty"`
 	AutoCompaction          *bool                      `json:"auto_compaction,omitempty"`
 	CompactionTriggerTokens int64                      `json:"compaction_trigger_tokens,omitempty"`
+	OverflowCompaction      *bool                      `json:"overflow_compaction,omitempty"`
 	Isolation               string                     `json:"isolation,omitempty"`
 	IsolationBase           string                     `json:"isolation_base,omitempty"`
 	IsolationMaterialize    string                     `json:"isolation_materialize,omitempty"`
@@ -139,6 +140,10 @@ func buildSubagentSnapshot(sub *tools.SubagentRunInfo, agent *sessionfs.NativeSu
 	if agent.HasAutoCompaction {
 		v := agent.AutoCompaction
 		snap.AutoCompaction = &v
+	}
+	if agent.HasOverflowCompaction {
+		v := agent.OverflowCompaction
+		snap.OverflowCompaction = &v
 	}
 	if sub.AllowTools != nil || len(sub.DenyTools) > 0 || len(sub.InheritedDeny) > 0 || !agent.ToolsUnrestricted() || len(agent.DenyTools) > 0 {
 		toolsSnap := &subagentToolsSnapshot{
