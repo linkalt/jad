@@ -109,6 +109,9 @@ type persistedQueuedProfileMessage struct {
 	// RecoverableOnly marks a record a start kept without sending it (queue_recovery
 	// mark_recoverable).
 	RecoverableOnly bool `json:"recoverable_only,omitempty"`
+	// QueueRecovery is the caller's queue_recovery when the message was sent: a start that cannot
+	// read the caller's settings then applies it (empty is redispatch).
+	QueueRecovery string `json:"queue_recovery,omitempty"`
 }
 
 // newQueuedProfileMessageID is a new record id: random, so that a record of a server that
@@ -363,6 +366,7 @@ func (m profileMessenger) planFromRecord(starter httpapi.ProfileRunStarter, reco
 		asyncDir:       record.AsyncDir,
 		owner:          record.Owner,
 		recordID:       record.ID,
+		queueRecovery:  record.QueueRecovery,
 	}
 	if record.Confined {
 		c := record.Confinement

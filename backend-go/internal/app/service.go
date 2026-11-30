@@ -108,8 +108,10 @@ func newServiceWithBudget(config Config, budget *tools.LeafBudget) (*Service, er
 		service.Handler = manager.Wrap(api)
 		manager.Start()
 	}
-	options := StorageRecoveryOptions{SubagentRuns: config.RecoverSubagentRunsAtStart}
-	if options.SubagentRuns {
+	// The scan starts after SetProfileRuns above: the queued profile_message calls it sends again
+	// start their runs through the API's registry.
+	options := StorageRecoveryOptions{SubagentRuns: config.RecoverSubagentRunsAtStart, QueuedProfileMessages: config.RecoverQueuedProfileMessagesAtStart}
+	if options.SubagentRuns || options.QueuedProfileMessages {
 		service.startStorageRecovery(options)
 	}
 	return service, nil
@@ -119,6 +121,10 @@ func newServiceWithBudget(config Config, budget *tools.LeafBudget) (*Service, er
 // background, so listening is not delayed by it.
 func (s *Service) startStorageRecovery(options StorageRecoveryOptions) {
 	ctx, cancel := context.WithCancel(context.Background())
+	if options.QueuedProfileMessages {
+		// Before the scan's goroutine runs: a message queued from here on is this server's own.
+		s.resolver.profileQueues.trackWritten(true)
+	}
 	s.stopRecovery = cancel
 	s.recovering = make(chan struct{})
 	go func() {
@@ -133,8 +139,9 @@ func (s *Service) startStorageRecovery(options StorageRecoveryOptions) {
 			logger.Warn("storage recovery at start failed", "error", err)
 		default:
 			logger.Info("storage recovery at start finished",
-				"subagent_runs", options.SubagentRuns,
+				"subagent_runs", options.SubagentRuns, "queued_profile_messages", options.QueuedProfileMessages,
 				"sessions", report.Sessions, "run_storages", report.RunStorages,
+				"queued_redispatched", report.QueuedRedispatched, "queued_kept", report.QueuedKept, "queued_dropped", report.QueuedDropped,
 				"unreadable", report.Unreadable, "took", time.Since(began).String())
 		}
 	}()
@@ -152,6 +159,12 @@ func (s *Service) Close() {
 			<-s.recovering
 		}
 	})
+	// From here every queued profile_message that ends was stopped by this close, whoever saw it
+	// first (a caller's run the API stops, a handle, the resolver): each keeps its durable record
+	// for the next start (CORE-11).
+	if s.resolver != nil {
+		s.resolver.profileQueues.BeginShutdown()
+	}
 	// Trigger runs are stopped through the API, so they end before it closes.
 	if s.triggers != nil {
 		s.triggers.Close()

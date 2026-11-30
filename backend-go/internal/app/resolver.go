@@ -1248,6 +1248,8 @@ func (r *Resolver) Close() {
 	if r == nil {
 		return
 	}
+	// The queued profile_message calls this close stops keep their durable records (CORE-11).
+	r.profileQueues.BeginShutdown()
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -1301,6 +1303,10 @@ func (r *Resolver) Close() {
 		closing.Go(host.Close)
 	}
 	closing.Wait()
+	// The hosts stopped the messages their handles carry; one sent without a handle (a call that
+	// waited for it) may still wait in its target's line: it is stopped too, so no queue timer or
+	// watch outlives the close, and keeps its record.
+	r.profileQueues.stopQueued(asyncmgr.ReasonShutdown)
 	for _, manager := range mcpManagers {
 		_ = manager.Close()
 	}

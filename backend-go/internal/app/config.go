@@ -41,7 +41,12 @@ type Config struct {
 	// RecoverSubagentRunsAtStart starts a background recovery of every session's sub-agent
 	// run manifests when the service is created; see Resolver.RecoverStorages.
 	RecoverSubagentRunsAtStart bool
-	Roots                      []sessionfs.Root
+	// RecoverQueuedProfileMessagesAtStart applies, in the same background scan, each caller's
+	// queue_recovery to the profile_message calls the last server kept queued (CORE-11); see
+	// Resolver.RecoverQueuedProfileMessages. LoadConfig sets it for the long-running server; the
+	// per-caller switch is tools.native.profile_message.queue_recovery.
+	RecoverQueuedProfileMessagesAtStart bool
+	Roots                               []sessionfs.Root
 	// RootSettingWarnings are the notices of the settings load: keys it does not read.
 	RootSettingWarnings []string
 	// SessionStoreIdle is server.session_store_idle_ms; see CatalogConfig.StoreIdle.
@@ -109,18 +114,19 @@ func LoadConfig(options sessionfs.LoadOptions) (Config, error) {
 			Format: loaded.Server.LogFormat,
 			File:   loaded.Server.LogFile,
 		},
-		SessionStoreIdle:           loaded.Server.SessionStoreIdle,
-		RecoverSubagentRunsAtStart: loaded.Server.RecoverSubagentRunsAtStart,
-		Roots:                      append([]sessionfs.Root(nil), loaded.Roots...),
-		Workspaces:                 append([]sessionfs.Workspace(nil), loaded.Workspaces...),
-		RootSettingWarnings:        loaded.Warnings,
-		RemoteAPI:                  loaded.Server.RemoteAPI,
-		Tracing:                    loaded.Server.Tracing,
-		Metrics:                    loaded.Server.Metrics,
-		Triggers:                   loaded.Server.Triggers,
-		MaxLeafCalls:               loaded.Server.MaxLeafCalls,
-		ServerBudget:               loaded.Server.Budget,
-		ServerBudgetPath:           ServerBudgetPath(loaded),
+		SessionStoreIdle:                    loaded.Server.SessionStoreIdle,
+		RecoverSubagentRunsAtStart:          loaded.Server.RecoverSubagentRunsAtStart,
+		RecoverQueuedProfileMessagesAtStart: true,
+		Roots:                               append([]sessionfs.Root(nil), loaded.Roots...),
+		Workspaces:                          append([]sessionfs.Workspace(nil), loaded.Workspaces...),
+		RootSettingWarnings:                 loaded.Warnings,
+		RemoteAPI:                           loaded.Server.RemoteAPI,
+		Tracing:                             loaded.Server.Tracing,
+		Metrics:                             loaded.Server.Metrics,
+		Triggers:                            loaded.Server.Triggers,
+		MaxLeafCalls:                        loaded.Server.MaxLeafCalls,
+		ServerBudget:                        loaded.Server.Budget,
+		ServerBudgetPath:                    ServerBudgetPath(loaded),
 		HTTP: httpapi.Config{
 			APIToken:                   environment[apiTokenEnvironmentName],
 			AllowedOrigins:             append([]string(nil), loaded.Server.AllowedOrigins...),

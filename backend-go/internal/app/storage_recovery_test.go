@@ -154,8 +154,14 @@ func TestLoadConfigReadsTheRecoverSubagentRunsSwitch(t *testing.T) {
 		{`{"recover_subagent_runs_at_start":null}`, true},
 		{`{"recover_subagent_runs_at_start":false}`, false},
 	} {
-		if config := serviceConfig(t, f, c.server); config.RecoverSubagentRunsAtStart != c.wantRuns {
+		config := serviceConfig(t, f, c.server)
+		if config.RecoverSubagentRunsAtStart != c.wantRuns {
 			t.Errorf("server %s: runs=%v, want %v", c.server, config.RecoverSubagentRunsAtStart, c.wantRuns)
+		}
+		// The queued profile_message calls are recovered by the long-running server whatever the
+		// sub-agent switch says; each caller's queue_recovery decides what happens to them.
+		if !config.RecoverQueuedProfileMessagesAtStart {
+			t.Errorf("server %s: the queued profile_message recovery is off", c.server)
 		}
 	}
 }
@@ -418,7 +424,11 @@ func TestServiceStartsNoScanWhenTheSwitchIsOff(t *testing.T) {
 	storage := filepath.Join(f.workspace, "runs")
 	f.session(t, "demo", f.subagentSetting(storage, nil))
 	run := leaveRun(t, storage, "sub_0000aaaa", "running", time.Time{})
-	service, err := NewService(serviceConfig(t, f, `{"recover_subagent_runs_at_start":false}`))
+	config := serviceConfig(t, f, `{"recover_subagent_runs_at_start":false}`)
+	// The same scan sends again the queued profile_message calls (CORE-11); with that off too,
+	// no scan starts.
+	config.RecoverQueuedProfileMessagesAtStart = false
+	service, err := NewService(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,6 +436,21 @@ func TestServiceStartsNoScanWhenTheSwitchIsOff(t *testing.T) {
 	if service.recovering != nil {
 		t.Fatal("a scan was started with the switch off")
 	}
+	if state, _, _ := runState(t, run); state != "running" {
+		t.Fatalf("run is %q although recover_subagent_runs_at_start is off", state)
+	}
+	service.Close()
+	// The queue's scan alone leaves the sub-agent runs as they are.
+	config.RecoverQueuedProfileMessagesAtStart = true
+	queues, err := NewService(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queues.Close()
+	if queues.recovering == nil {
+		t.Fatal("no scan started for the queued profile messages")
+	}
+	awaitSignal(t, queues.recovering, "the queue scan")
 	if state, _, _ := runState(t, run); state != "running" {
 		t.Fatalf("run is %q although recover_subagent_runs_at_start is off", state)
 	}

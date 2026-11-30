@@ -32,6 +32,42 @@ type profileQueueSet struct {
 	shutdown atomic.Bool
 	// seq orders the durable queue records this process writes (persistedQueuedProfileMessage.Seq).
 	seq atomic.Uint64
+	// written holds, while a start-time scan of the durable queues runs (trackWritten), the ids of
+	// the records this process writes meanwhile: they belong to live messages, and the scan, which
+	// runs while the server already serves, leaves them alone. Nil when no scan runs. writtenMu is
+	// a leaf lock, taken under a run's recordMu.
+	writtenMu sync.Mutex
+	written   map[string]struct{}
+}
+
+// trackWritten starts (on; a tracking already on goes on) or ends the tracking of the records
+// this process writes.
+func (s *profileQueueSet) trackWritten(on bool) {
+	s.writtenMu.Lock()
+	defer s.writtenMu.Unlock()
+	switch {
+	case !on:
+		s.written = nil
+	case s.written == nil:
+		s.written = map[string]struct{}{}
+	}
+}
+
+// noteWritten records that this process writes record id, while a scan runs.
+func (s *profileQueueSet) noteWritten(id string) {
+	s.writtenMu.Lock()
+	defer s.writtenMu.Unlock()
+	if s.written != nil {
+		s.written[id] = struct{}{}
+	}
+}
+
+// wroteDuringScan reports whether this process wrote record id since the scan began.
+func (s *profileQueueSet) wroteDuringScan(id string) bool {
+	s.writtenMu.Lock()
+	defer s.writtenMu.Unlock()
+	_, wrote := s.written[id]
+	return wrote
 }
 
 // BeginShutdown marks that the server is closing: the messages still queued are stopped by the
@@ -39,6 +75,25 @@ type profileQueueSet struct {
 func (s *profileQueueSet) BeginShutdown() { s.shutdown.Store(true) }
 
 func (s *profileQueueSet) isShuttingDown() bool { return s.shutdown.Load() }
+
+// stopQueued stops, with reason, every message still waiting in a line and waits until each has
+// ended: the server's close stops those no async handle carries (a handle's are stopped by its
+// host's close), so no queue timer or watch outlives it. After BeginShutdown each keeps its
+// durable record.
+func (s *profileQueueSet) stopQueued(reason string) {
+	s.mu.Lock()
+	var waiting []*profileMessageRun
+	for _, q := range s.queues {
+		waiting = append(waiting, q.waiting...)
+	}
+	s.mu.Unlock()
+	for _, run := range waiting {
+		run.Stop(reason)
+	}
+	for _, run := range waiting {
+		<-run.Done()
+	}
+}
 
 type waitEdge struct{ from, to string }
 
@@ -260,6 +315,15 @@ type profileMessagePlan struct {
 	// recordID is the durable record a rebuilt message came from (planFromRecord): its run
 	// takes that record over, so it is rewritten while the message waits and deleted when it ends.
 	recordID string
+	// queueRecovery is the caller's queue_recovery when the message was sent; the durable record
+	// keeps it for a start that cannot read the caller's settings (recoverQueuedRecord).
+	queueRecovery string
+}
+
+// BindAsyncHandle implements native.ProfileMessageHandleBinder: the handle that carries the
+// message, which its durable record keeps so a server's start can reopen it.
+func (p *profileMessagePlan) BindAsyncHandle(id, asyncDir, owner string) {
+	p.handleID, p.asyncDir, p.owner = id, asyncDir, owner
 }
 
 // TranscriptLabels implements native.ProfileTranscriptLabels for a target of another
@@ -269,11 +333,17 @@ func (p *profileMessagePlan) TranscriptLabels() (target, caller string) {
 	if !p.foreign {
 		return p.targetMessages, p.callerMessages
 	}
-	workspace, session, found := strings.Cut(p.reference, ":")
+	return targetLabel(p.reference, p.target), p.callerMessages
+}
+
+// targetLabel is the canonical address of profile in the session reference names
+// (local:<workspace>/<session>/<category>/<profile>), as a caller writes it.
+func targetLabel(reference, profile string) string {
+	workspace, session, found := strings.Cut(reference, ":")
 	if !found {
-		return p.reference + "/" + p.target, p.callerMessages
+		return reference + "/" + profile
 	}
-	return sessionfs.LocalPrefix + workspace + "/" + session + "/" + p.target, p.callerMessages
+	return sessionfs.LocalPrefix + workspace + "/" + session + "/" + profile
 }
 
 // Transcripts implements native.ProfileMessageTranscripts.
@@ -531,10 +601,10 @@ type profileMessageRun struct {
 	node *native.RunNode
 
 	// recordMu guards the message's record in its target's durable queue (persistQueued,
-	// forgetQueued) and is held across that record's file work; no other lock is taken under it,
-	// and it is never taken under mu or the queue set's lock. recordID names the record,
-	// recordSaved says it is on disk, recordDone that the message left the queue, after which
-	// nothing writes the record again.
+	// forgetQueued) and is held across that record's file work; no other lock is taken under it
+	// but the queue set's leaf writtenMu, and it is never taken under mu or the queue set's lock.
+	// recordID names the record, recordSaved says it is on disk, recordDone that the message left
+	// the queue, after which nothing writes the record again.
 	recordMu                sync.Mutex
 	recordID                string
 	recordSaved, recordDone bool
@@ -909,6 +979,8 @@ func (r *profileMessageRun) persistQueued() {
 		}
 		r.recordID = id
 	}
+	// Noted before it is on disk, so a start-time scan that lists it finds it noted.
+	p.resolver.profileQueues.noteWritten(r.recordID)
 	if err := store.Save(r.queuedRecord()); err != nil {
 		r.warnQueued("keep a queued profile message", err)
 		return
@@ -961,7 +1033,7 @@ func (r *profileMessageRun) queuedRecord() persistedQueuedProfileMessage {
 		Deny: slices.Clone(p.deny), ModelKeys: slices.Clone(p.modelKeys), Lineage: slices.Clone(p.lineage),
 		LineageKey: r.lineageKey, Foreign: p.foreign, ContextTrigger: p.contextTrigger,
 		Confined: p.confine != nil, Confinement: p.confinement,
-		TargetMessages: p.targetMessages, CallerMessages: p.callerMessages,
+		TargetMessages: p.targetMessages, CallerMessages: p.callerMessages, QueueRecovery: p.queueRecovery,
 	}
 }
 

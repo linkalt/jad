@@ -155,7 +155,14 @@ func newLayoutFixtureWithBudget(t *testing.T, server map[string]any, budget *too
 		"scope": map[string]any{"profiles": []string{"dev", "review"}},
 	})
 	writeNotesSkill(t, f.global, "the secret is 42\n")
+	f.startService(t, budget, configure...)
+	return f
+}
 
+// startService loads the fixture's config and starts a service and its API over it; the test's
+// end closes both. A restart test calls it again over the same folders.
+func (f *layoutFixture) startService(t *testing.T, budget *tools.LeafBudget, configure ...func(*Config)) {
+	t.Helper()
 	config, err := LoadConfig(sessionfs.LoadOptions{
 		WorkingDir: f.cwd, GlobalDir: f.global,
 		Environment: map[string]string{"JAD_API_TOKEN": integrationAPIToken, "FIXTURE_KEY": "k", "JAD_REMOTE_E2E": e2eToken},
@@ -170,10 +177,9 @@ func newLayoutFixtureWithBudget(t *testing.T, server map[string]any, budget *too
 	if err != nil {
 		t.Fatalf("NewService: %v", err)
 	}
-	f.service = service
-	f.api = httptest.NewServer(service.Handler)
-	t.Cleanup(func() { service.Close(); f.api.Close() })
-	return f
+	api := httptest.NewServer(service.Handler)
+	f.service, f.api = service, api
+	t.Cleanup(func() { service.Close(); api.Close() })
 }
 
 func (f *layoutFixture) do(t *testing.T, method, path, body string) (int, string) {

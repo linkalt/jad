@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"jad/backend-go/internal/asyncmgr"
+	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 )
 
@@ -170,6 +171,9 @@ func (p *profileMessageTool) runHandle(ctx context.Context, execution tools.Exec
 		res.Retry = code == "async_capacity_reached"
 		return res, nil
 	}
+	if binder, ok := plan.(ProfileMessageHandleBinder); ok {
+		binder.BindAsyncHandle(id, host.dir, owner)
+	}
 	run, err := plan.Start(ctx)
 	if err != nil {
 		host.abandonProfileMessage(id)
@@ -181,34 +185,7 @@ func (p *profileMessageTool) runHandle(ctx context.Context, execution tools.Exec
 		}
 		return p.renderFailure(callID, profile, err, transcriptInformation(plan)...), nil
 	}
-	if reason := host.setProfileMessageRun(id, run); reason != "" {
-		run.Stop(reason)
-	}
-	shown, _, _ := shownTranscripts(plan)
-	file := transcriptFile(plan)
-	if shown == file {
-		shown = ""
-	}
-	host.seedActivity(id, file, shown)
-	ended := make(chan struct{})
-	go func() {
-		defer close(ended)
-		select {
-		case <-run.Started():
-			host.Manager().MarkRunning(id)
-		case <-run.Done():
-		}
-		<-run.Done()
-		outcome := run.Outcome()
-		host.dropProfileMessageRun(id)
-		// The signal is queued before ended closes, so a call released by it finds it.
-		result := p.asyncResult(profile, outcome)
-		// The whole answer is saved before the cut the result carries, so ref holds what the
-		// summary and the response budget could not.
-		host.saveFinal(string(asyncKindProfileMessage), id, outcome, &result)
-		result.RefTranscript = transcriptRef(plan)
-		_, _ = host.Manager().Complete(id, result)
-	}()
+	ended := p.watchHandle(id, profile, plan, run)
 
 	if blocker, ok := run.(ProfileMessageBlocker); ok {
 		defer blocker.EndStartWait()
@@ -253,6 +230,82 @@ func (p *profileMessageTool) runHandle(ctx context.Context, execution tools.Exec
 	}
 	applyUserReleasedWait(&res, settlement, id, false)
 	return res, nil
+}
+
+// watchHandle binds run to the handle id and starts the goroutine that marks the handle running
+// when the target run begins and completes it with the message's outcome; ended closes once the
+// handle is completed. A stop that reached the handle before the run existed stops it now.
+func (p *profileMessageTool) watchHandle(id, profile string, plan ProfileMessagePlan, run ProfileMessageRun) <-chan struct{} {
+	host := p.host
+	if reason := host.setProfileMessageRun(id, run); reason != "" {
+		run.Stop(reason)
+	}
+	shown, _, _ := shownTranscripts(plan)
+	file := transcriptFile(plan)
+	if shown == file {
+		shown = ""
+	}
+	host.seedActivity(id, file, shown)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		select {
+		case <-run.Started():
+			host.Manager().MarkRunning(id)
+		case <-run.Done():
+		}
+		<-run.Done()
+		outcome := run.Outcome()
+		host.dropProfileMessageRun(id)
+		// The signal is queued before ended closes, so a call released by it finds it.
+		result := p.asyncResult(profile, outcome)
+		// The whole answer is saved before the cut the result carries, so ref holds what the
+		// summary and the response budget could not.
+		host.saveFinal(string(asyncKindProfileMessage), id, outcome, &result)
+		result.RefTranscript = transcriptRef(plan)
+		_, _ = host.Manager().Complete(id, result)
+	}()
+	return ended
+}
+
+// ErrHandleNotResumed is a ResumeProfileMessage that did not reopen the handle (it wraps the
+// manager's reason, asyncmgr.ErrForeignHandle among them): nothing was started.
+var ErrHandleNotResumed = errors.New("the profile_message handle was not reopened")
+
+// ResumeProfileMessage sends again, under its own handle id, a profile_message call that waited
+// for a busy target when the server stopped (CORE-11): the handle, which the restart or the close
+// ended (asyncmgr.Manager.ReopenRecoveredQueued), is queued again for owner, plan is started, and
+// the handle follows its run and end as a new one does. settings are the caller's profile_message
+// settings and profile the target as the caller named it, for the result's text. A handle that
+// cannot be reopened fails with ErrHandleNotResumed and plan is not started; a start that fails
+// completes the handle as failed, unread, and returns the start's error.
+func (h *AsyncHost) ResumeProfileMessage(ctx context.Context, id, owner, profile string, settings sessionfs.NativeProfileMessageSettings, plan ProfileMessagePlan) (ProfileMessageRun, error) {
+	// The driver is in place before the handle is live again, so a stop or the host's close
+	// reaches the message.
+	h.attachProfileMessage()
+	// Marked starting before it is live again, so a stop that comes before the run exists is kept
+	// for it (setProfileMessageRun).
+	h.beginProfileMessage(id)
+	if err := h.manager.ReopenRecoveredQueued(id, owner, asyncKindProfileMessage); err != nil {
+		h.abandonProfileMessage(id)
+		return nil, fmt.Errorf("%w: %w", ErrHandleNotResumed, err)
+	}
+	run, err := plan.Start(ctx)
+	if err != nil {
+		h.abandonProfileMessage(id)
+		// Nobody is waiting on this call: the failure stays unread for the handle's owner. A start
+		// cut by the server's close ends the handle as that close would, so the next start can
+		// reopen it again.
+		result := asyncmgr.Result{State: asyncmgr.StateFailed, Reason: boundedReason(err.Error())}
+		if ctx.Err() != nil {
+			result = asyncmgr.Result{State: asyncmgr.StateLost, Reason: asyncmgr.ReasonShutdown}
+		}
+		_, _ = h.manager.Complete(id, result)
+		return nil, err
+	}
+	tool := &profileMessageTool{settings: settings, host: h}
+	tool.watchHandle(id, profile, plan, run)
+	return run, nil
 }
 
 // profileMessageAsyncResult maps how a message ended to the unified result. The answer, or

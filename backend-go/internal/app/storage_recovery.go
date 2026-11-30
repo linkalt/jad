@@ -16,6 +16,9 @@ type StorageRecoveryOptions struct {
 	// queued or running is marked lost, and the oldest ended runs beyond keep_finished
 	// are dropped.
 	SubagentRuns bool
+	// QueuedProfileMessages applies queue_recovery to the profile_message calls the last server
+	// kept queued in each tool storage's durable queue (CORE-11): sent again, kept or deleted.
+	QueuedProfileMessages bool
 }
 
 // StorageRecoveryReport counts what RecoverStorages looked at.
@@ -26,6 +29,9 @@ type StorageRecoveryReport struct {
 	RunStorages int
 	// Unreadable counts sessions and profiles whose settings could not be loaded.
 	Unreadable int
+	// QueuedRedispatched, QueuedKept and QueuedDropped count the queued profile_message records
+	// sent again, kept on disk and deleted.
+	QueuedRedispatched, QueuedKept, QueuedDropped int
 }
 
 // RecoverStorages recovers, for every session and path profile, the storages the tools
@@ -45,6 +51,20 @@ func (r *Resolver) RecoverStorages(ctx context.Context, options StorageRecoveryO
 		return report, errors.New("storage recovery context is required")
 	}
 	seenRuns := make(map[string]struct{})
+	var queues *queuedRecoveryScan
+	if options.QueuedProfileMessages {
+		// The server serves while the scan runs: a message queued meanwhile is live, not kept.
+		// The tracking ends with the scan, however it ends.
+		r.profileQueues.trackWritten(true)
+		defer r.profileQueues.trackWritten(false)
+		// The messages' runs start through the HTTP handler's registry, which the service sets
+		// before it starts this scan.
+		starter := r.profileRunStarter()
+		if starter == nil {
+			return report, errProfileRunsUnset
+		}
+		queues = newQueuedRecoveryScan(starter)
+	}
 	for _, root := range r.roots {
 		entries, err := os.ReadDir(root.Directory)
 		if err != nil {
@@ -62,7 +82,7 @@ func (r *Resolver) RecoverStorages(ctx context.Context, options StorageRecoveryO
 			if err := ctx.Err(); err != nil {
 				return report, err
 			}
-			if err := r.recoverSessionStorages(ctx, root, id, options, seenRuns, &report); err != nil {
+			if err := r.recoverSessionStorages(ctx, root, id, options, seenRuns, queues, &report); err != nil {
 				return report, err
 			}
 		}
@@ -72,7 +92,7 @@ func (r *Resolver) RecoverStorages(ctx context.Context, options StorageRecoveryO
 
 func (r *Resolver) recoverSessionStorages(
 	ctx context.Context, root sessionfs.Root, name string, options StorageRecoveryOptions,
-	seenRuns map[string]struct{}, report *StorageRecoveryReport,
+	seenRuns map[string]struct{}, queues *queuedRecoveryScan, report *StorageRecoveryReport,
 ) error {
 	location, err := sessionfs.Resolve(r.roots, root.ID+":"+name)
 	if err != nil {
@@ -116,6 +136,11 @@ func (r *Resolver) recoverSessionStorages(
 	for _, config := range configs {
 		if options.SubagentRuns {
 			if err := r.recoverSubagentStorage(ctx, config, seenRuns, report); err != nil {
+				return err
+			}
+		}
+		if queues != nil {
+			if err := r.recoverQueuedStorage(ctx, config, queues, report); err != nil {
 				return err
 			}
 		}

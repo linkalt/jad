@@ -235,6 +235,10 @@ type ProfileMessageRequest struct {
 	// run may get async wait controls in its own pane (the target's waiting_conversation still
 	// decides each wait). A remote target ignores it.
 	WaitControls bool
+	// QueueRecovery is the caller's tools.native.profile_message.queue_recovery: a message queued
+	// for a busy target keeps it in its durable record, and a server's start applies it when the
+	// caller's settings cannot be read then (CORE-11). A remote target ignores it.
+	QueueRecovery string
 }
 
 // ProfileSandboxError refuses a message to a profile whose own sandbox reaches more than the
@@ -329,6 +333,13 @@ type ProfileMessageBlocker interface {
 type ProfileMessagePlan interface {
 	// Start queues or starts the message. ctx bounds only the start itself, never the run.
 	Start(ctx context.Context) (ProfileMessageRun, error)
+}
+
+// ProfileMessageHandleBinder is optionally implemented by a plan: the async handle (pm_...) that
+// will carry the message, its host's folder and its owner, told before Start, so a message that
+// queues keeps them in its durable record and a server's start can reopen that handle (CORE-11).
+type ProfileMessageHandleBinder interface {
+	BindAsyncHandle(id, asyncDir, owner string)
 }
 
 // ProfileMessenger delivers one message to another profile. The app package implements it,
@@ -554,6 +565,7 @@ func (p *profileMessageTool) execute(ctx context.Context, arguments map[string]a
 		Sandbox:        choice,
 		Caller:         profileMessageCaller(ctx, execution, model, sandboxName),
 		WaitControls:   p.settings.WaitControls,
+		QueueRecovery:  p.settings.QueueRecovery,
 	}
 	if !handled && p.settings.BusyWaitMs == 0 {
 		// Nobody can collect a queued message later, so a busy target fails at once unless

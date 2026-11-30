@@ -96,8 +96,9 @@ var profileMessageRequestInventory = []runInventoryField{
 	{"Environment", "caller"},
 	{"CallerPlace", "open"}, // the caller's placeholders for D20 narrowing; not in the 3.3 table
 	{"Sandbox", "caller"},
-	{"Caller", "caller"},     // R1: tools.CallerContext, carried beside the fields above; read from R5
-	{"WaitControls", "open"}, // T-014: the caller's wait_controls; the target run's ProfileRunRequest.WaitControl
+	{"Caller", "caller"},      // R1: tools.CallerContext, carried beside the fields above; read from R5
+	{"WaitControls", "open"},  // T-014: the caller's wait_controls; the target run's ProfileRunRequest.WaitControl
+	{"QueueRecovery", "open"}, // T-104 CORE-11: the caller's queue_recovery, kept in a queued message's durable record
 }
 
 func TestUnifiedRunInventoryCoversEveryStartField(t *testing.T) {
