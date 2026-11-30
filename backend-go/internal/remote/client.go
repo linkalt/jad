@@ -9,9 +9,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -34,6 +36,10 @@ var ErrResponseTooLarge = errors.New("remote response is larger than max_respons
 // ErrRedirect is any 3xx answer: redirects are never followed, so the token never leaves the
 // configured host.
 var ErrRedirect = errors.New("remote redirected the request; redirects are not followed")
+
+// ErrInsecureTCP is a tcp dial to a resolved address that is not loopback while the entry does not
+// set remote.allow_insecure_tcp: it is refused before connect, so no byte and no token leaves.
+var ErrInsecureTCP = errors.New("cleartext TCP to a non-loopback address is refused without remote.allow_insecure_tcp")
 
 // Error is an error answer of the remote: its status, its code and a bounded message.
 type Error struct {
@@ -91,7 +97,18 @@ func NewClient(entry Entry, options Options) *Client {
 		ResponseHeaderTimeout: 0,
 	}
 	base := entry.URL
-	if entry.Unix != "" {
+	if entry.Unix == "" {
+		// Control runs after name resolution and before connect, on each address tried, so a name
+		// that resolves away from loopback cannot carry the token off this machine.
+		dialer := &net.Dialer{
+			Timeout:   time.Duration(entry.Timeout) * time.Millisecond,
+			KeepAlive: 30 * time.Second,
+			Control: func(_, address string, _ syscall.RawConn) error {
+				return checkTCPPeerAddr(entry.Name, entry.AllowInsecureTCP, address)
+			},
+		}
+		transport.DialContext = dialer.DialContext
+	} else {
 		socket := entry.Unix
 		dialer := &net.Dialer{Timeout: time.Duration(entry.Timeout) * time.Millisecond}
 		transport.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -233,6 +250,10 @@ func (c *Client) once(ctx context.Context, token string, request Request, payloa
 		httpRequest.Header.Set("Content-Type", "application/json")
 	}
 	response, err := c.http.Do(httpRequest)
+	if errors.Is(err, ErrInsecureTCP) {
+		// A refusal by address: another attempt resolves to the same kind of address, so fail now.
+		return false, fmt.Errorf("remote %s: %w", c.entry.Name, ErrInsecureTCP)
+	}
 	if err != nil {
 		return true, fmt.Errorf("remote %s: %s", c.entry.Name, networkText(err))
 	}
@@ -267,6 +288,21 @@ func (c *Client) once(ctx context.Context, token string, request Request, payloa
 		return false, fmt.Errorf("remote %s: the answer is not the expected JSON", c.entry.Name)
 	}
 	return false, nil
+}
+
+// checkTCPPeerAddr refuses a resolved ip:port that is not loopback unless allowInsecure is set.
+func checkTCPPeerAddr(remoteName string, allowInsecure bool, address string) error {
+	if allowInsecure {
+		return nil
+	}
+	peer, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return fmt.Errorf("remote %s: %w (unreadable address %s)", remoteName, ErrInsecureTCP, safeText(address, 80))
+	}
+	if !peer.Addr().WithZone("").Unmap().IsLoopback() {
+		return fmt.Errorf("remote %s: %w (%s)", remoteName, ErrInsecureTCP, peer)
+	}
+	return nil
 }
 
 // errorOf reads {"error":"...","code":"..."} of a failed answer; the text is untrusted, so it is

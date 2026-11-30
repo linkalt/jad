@@ -18,7 +18,7 @@ func bindingJSON(url, extra string) []byte {
 }
 
 func TestParseBindingNeedsAWorkspaceAndNoCredential(t *testing.T) {
-	entry, err := ParseBinding("box", "/g/remotes/box.json", bindingJSON("http://10.0.0.2:8787", `,"profiles":["review/*"]`))
+	entry, err := ParseBinding("box", "/g/remotes/box.json", bindingJSON("http://10.0.0.2:8787", `,"allow_insecure_tcp":true,"profiles":["review/*"]`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,14 +26,14 @@ func TestParseBindingNeedsAWorkspaceAndNoCredential(t *testing.T) {
 		t.Fatalf("%+v", entry)
 	}
 	for name, c := range map[string]struct{ data, want string }{
-		"no workspace":    {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787"}}`, "remote.workspace is required"},
-		"colon workspace": {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"a:b"}}`, "remote.workspace is required"},
-		"token_env":       {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj","token_env":"JAD_REMOTE_X"}}`, "remote.token_env was removed with workspace layout v1; the secret moves to a key file"},
-		"token_file":      {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj","token_file":"t"}}`, "remote.token_file was removed with workspace layout v1; move the secret to a key file G/auth/keys"},
-		"default_session": {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj","default_session":"main"}}`, "remote.default_session was removed with workspace layout v1; write the session in the address"},
-		"inline token":    {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj","token":"` + bindingSecret + `"}}`, "token"},
-		"unknown key":     {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj","bogus":1}}`, "bogus"},
-		"wrong kind":      {`{"kind":"other","remote":{"url":"http://10.0.0.2:8787","workspace":"proj"}}`, "kind"},
+		"no workspace":    {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true}}`, "remote.workspace is required"},
+		"colon workspace": {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"a:b"}}`, "remote.workspace is required"},
+		"token_env":       {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj","token_env":"JAD_REMOTE_X"}}`, "remote.token_env was removed with workspace layout v1; the secret moves to a key file"},
+		"token_file":      {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj","token_file":"t"}}`, "remote.token_file was removed with workspace layout v1; move the secret to a key file G/auth/keys"},
+		"default_session": {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj","default_session":"main"}}`, "remote.default_session was removed with workspace layout v1; write the session in the address"},
+		"inline token":    {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj","token":"` + bindingSecret + `"}}`, "token"},
+		"unknown key":     {`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj","bogus":1}}`, "bogus"},
+		"wrong kind":      {`{"kind":"other","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj"}}`, "kind"},
 	} {
 		_, err := ParseBinding("box", "/g/remotes/box.json", []byte(c.data))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
@@ -239,7 +239,7 @@ func TestScopedDirectoriesKeepClientsPerKeyFile(t *testing.T) {
 // host and port, reaches the server itself.
 func TestEntryPointsAtTheServerItself(t *testing.T) {
 	parse := func(url string) Entry {
-		entry, err := ParseBinding("self", "/g/remotes/self.json", bindingJSON(url, ""))
+		entry, err := ParseBinding("self", "/g/remotes/self.json", bindingJSON(url, `,"allow_insecure_tcp":true`))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -280,7 +280,7 @@ func TestParseBindingAccess(t *testing.T) {
 		"open":   {`,"access":"open"`, AccessOpen, true},
 		"none":   {`,"access":"none"`, AccessNone, false},
 	} {
-		entry, err := ParseBinding("box", "/g/remotes/box.json", bindingJSON("http://10.0.0.2:8787", c.extra))
+		entry, err := ParseBinding("box", "/g/remotes/box.json", bindingJSON("http://10.0.0.2:8787", `,"allow_insecure_tcp":true`+c.extra))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -297,7 +297,7 @@ func TestParseBindingAccess(t *testing.T) {
 		"number":  `,"access":1`,
 		"object":  `,"access":{}`,
 	} {
-		_, err := ParseBinding("box", "/g/remotes/box.json", bindingJSON("http://10.0.0.2:8787", extra))
+		_, err := ParseBinding("box", "/g/remotes/box.json", bindingJSON("http://10.0.0.2:8787", `,"allow_insecure_tcp":true`+extra))
 		if err == nil || !strings.Contains(err.Error(), "remote.access must be") {
 			t.Errorf("%s: %v", name, err)
 		}

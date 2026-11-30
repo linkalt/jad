@@ -36,7 +36,7 @@ func TestCheckReportsBrokenBindingsAndKeys(t *testing.T) {
 	if report := checkKeys(t, k); len(report.Problems) != 0 {
 		t.Fatalf("a valid layout: %s", problemText(report))
 	}
-	wsPut(t, filepath.Join(k.f.global, "remotes", "boxb.json"), `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj","token_env":"JAD_REMOTE_X"}}`)
+	wsPut(t, filepath.Join(k.f.global, "remotes", "boxb.json"), `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj","token_env":"JAD_REMOTE_X"}}`)
 	_ = os.Chmod(filepath.Join(k.f.global, "auth", "keys", "ka.json"), 0o644)
 	wsPut(t, filepath.Join(k.f.global, "auth", "keys", "orphan.json"), `{"kind":"remote_key","binding":"gone","token":"`+keySecret+`"}`)
 	report := checkKeys(t, k)
@@ -60,7 +60,7 @@ func TestCheckReportsBrokenBindingsAndKeys(t *testing.T) {
 // it. A keyed binding that stays open gets no note.
 func TestCheckNotesAKeyedBindingClosedByRemoteAccess(t *testing.T) {
 	k := newKeysFixture(t, `{"remote_keys":["ka","kb"]}`, "", "")
-	wsPut(t, filepath.Join(k.f.global, "remotes", "boxb.json"), `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj","access":"none"}}`)
+	wsPut(t, filepath.Join(k.f.global, "remotes", "boxb.json"), `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj","access":"none"}}`)
 	report := checkKeys(t, k)
 	if len(report.Problems) != 0 {
 		t.Fatalf("problems: %s", problemText(report))

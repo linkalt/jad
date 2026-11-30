@@ -16,7 +16,7 @@ func readerWithEntry(t *testing.T, profiles string) remoteReader {
 	if profiles != "" {
 		extra += `,"profiles":[` + profiles + `]`
 	}
-	body := `{"kind":"remote","remote":{"url":"http://example.invalid:8787","workspace":"proj"` + extra + `}}`
+	body := `{"kind":"remote","remote":{"url":"http://example.invalid:8787","allow_insecure_tcp":true,"workspace":"proj"` + extra + `}}`
 	if err := os.WriteFile(filepath.Join(dir, "peer.json"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestSplitRemoteCursor(t *testing.T) {
 // again. A path of another workspace is left as it is.
 func TestBindingReaderQualifiesTheSessionAndRewritesTheAnswer(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "peer.json"), []byte(`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj"}}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "peer.json"), []byte(`{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	hub := remote.NewHub(nil)

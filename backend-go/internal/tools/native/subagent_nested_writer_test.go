@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"jad/backend-go/internal/remote"
 	"jad/backend-go/internal/remoteapi"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
@@ -143,7 +145,10 @@ func (f *remoteSubagentFixture) remoteEntries(t *testing.T, urls map[string]stri
 func writeRemoteEntries(t *testing.T, dir string, urls map[string]string) {
 	t.Helper()
 	for name, url := range urls {
-		entry := fmt.Sprintf(`{"kind":"remote","description":%q,"remote":{"url":%q,"workspace":"w"}}`, name, url)
+		// A url of another machine loads only with allow_insecure_tcp; the loopback peer keeps the dial guard.
+		host, _, _ := net.SplitHostPort(strings.TrimPrefix(url, "http://"))
+		insecure := strings.HasPrefix(url, "http://") && !remote.IsLoopbackHost(host)
+		entry := fmt.Sprintf(`{"kind":"remote","description":%q,"remote":{"url":%q,"allow_insecure_tcp":%t,"workspace":"w"}}`, name, url, insecure)
 		if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(entry), 0o600); err != nil {
 			t.Fatal(err)
 		}

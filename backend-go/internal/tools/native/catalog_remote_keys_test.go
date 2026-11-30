@@ -16,7 +16,7 @@ func TestRemoteDirectoryIsTheSessionsKeysAndRemoteAccess(t *testing.T) {
 	dir := t.TempDir()
 	put := func(name, remoteBody string) {
 		t.Helper()
-		body := `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj"` + remoteBody + `}}`
+		body := `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj"` + remoteBody + `}}`
 		if err := os.WriteFile(filepath.Join(dir, name+".json"), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}

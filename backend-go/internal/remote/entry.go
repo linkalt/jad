@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -86,6 +87,10 @@ type Entry struct {
 	// Profiles narrows what this client lets a model reach (globs of category/name for
 	// profiles and agents); empty allows everything the remote's token allows.
 	Profiles []string
+	// AllowInsecureTCP is remote.allow_insecure_tcp: it lets an http url reach a non-loopback
+	// address, where the bearer token travels in clear text. Without it such a url is refused when
+	// the file loads, and a dial whose resolved address is not loopback is refused before connect.
+	AllowInsecureTCP bool
 }
 
 type fileEntry struct {
@@ -105,6 +110,7 @@ type fileRemote struct {
 	LostAfterMs      *int64   `json:"lost_after_ms"`
 	Workspace        string   `json:"workspace"`
 	Profiles         []string `json:"profiles"`
+	AllowInsecureTCP bool     `json:"allow_insecure_tcp"`
 	// Access is kept raw so that null, "" and a non-string are refused and not read as absent.
 	Access json.RawMessage `json:"access"`
 }
@@ -146,7 +152,7 @@ func ParseBinding(name, path string, data []byte) (Entry, error) {
 		return Entry{}, fmt.Errorf("%s: remote is required", path)
 	}
 	r := file.Remote
-	entry := Entry{Name: name, Description: file.Description, Profiles: append([]string(nil), r.Profiles...)}
+	entry := Entry{Name: name, Description: file.Description, Profiles: append([]string(nil), r.Profiles...), AllowInsecureTCP: r.AllowInsecureTCP}
 	if err := entry.setURL(path, r.URL); err != nil {
 		return Entry{}, err
 	}
@@ -267,6 +273,9 @@ func (e *Entry) setURL(path, raw string) error {
 		if parsed.Hostname() == "" || (parsed.Path != "" && parsed.Path != "/") {
 			return fmt.Errorf("%s: remote.url must be http://host[:port] with no path", path)
 		}
+		if !e.AllowInsecureTCP && !IsLoopbackHost(parsed.Hostname()) {
+			return fmt.Errorf("%s: remote.url %s is not a loopback address, and over http the bearer token travels in clear text: use unix:///path.sock or a loopback http:// address (localhost, 127.0.0.1, [::1]), or set remote.allow_insecure_tcp: true when a VPN or tunnel protects the path", path, "http://"+parsed.Host)
+		}
 		e.Host = parsed.Host
 		e.URL = "http://" + parsed.Host
 	case "unix":
@@ -316,6 +325,39 @@ func (e Entry) SameHost() bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
+// IsLoopback reports whether the remote is reached over a unix socket or at a loopback address
+// (IsLoopbackHost), the only addresses a binding reaches without remote.allow_insecure_tcp.
+func (e Entry) IsLoopback() bool {
+	if e.Unix != "" {
+		return true
+	}
+	host := e.Host
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	return IsLoopbackHost(host)
+}
+
+// IsLoopbackHost reports whether host, a name or an IP literal with optional [brackets] and an
+// optional trailing dot, names this machine's loopback: localhost, a name under .localhost, or an
+// address in 127.0.0.0/8 or ::1 (an IPv4-mapped form and a zone are ignored). An unspecified
+// address (0.0.0.0, ::) is not loopback. It reads no DNS: the client checks the resolved address
+// again when it dials.
+func IsLoopbackHost(host string) bool {
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "localhost" {
+		return true
+	}
+	if label, ok := strings.CutSuffix(host, ".localhost"); ok {
+		return label != ""
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.WithZone("").Unmap().IsLoopback()
 }
 
 // PointsAt reports whether the entry reaches the server that listens on the unix socket

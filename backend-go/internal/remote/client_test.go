@@ -353,3 +353,57 @@ func TestNetworkTextHidesTheRequestURL(t *testing.T) {
 		t.Fatalf("%q", text)
 	}
 }
+
+// The dial guard checks the resolved address before connect: an entry that reaches a non-loopback
+// address without allow_insecure_tcp (here built directly, past the file check) fails at once, and
+// the refusal is never retried.
+func TestClientRefusesANonLoopbackDialBeforeConnect(t *testing.T) {
+	entry := keyed(t, Entry{Name: "box", URL: "http://192.0.2.7:8080", Host: "192.0.2.7:8080", Timeout: 5000, Retries: 3, MaxInFlight: 1, MaxResponseBytes: 1024})
+	client := NewClient(entry, Options{Environment: environment, RetryBackoff: time.Hour})
+	t.Cleanup(client.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	started := time.Now()
+	err := client.Do(ctx, Request{Method: "GET", Path: "/x", Retry: true}, nil)
+	if !errors.Is(err, ErrInsecureTCP) {
+		t.Fatalf("want ErrInsecureTCP, got %v", err)
+	}
+	if ctx.Err() != nil || time.Since(started) > 5*time.Second {
+		t.Fatalf("the refusal waited (%v): it must fail on the first attempt, without a retry", time.Since(started))
+	}
+	if strings.Contains(err.Error(), secretToken) {
+		t.Fatalf("the error carries the token: %v", err)
+	}
+}
+
+// A loopback test server is reached with the guard on: the dial guard lets real loopback dials through.
+func TestClientLoopbackDialPassesTheGuard(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) }))
+	defer server.Close()
+	for _, host := range []string{server.Listener.Addr().String(), "localhost:" + server.URL[strings.LastIndex(server.URL, ":")+1:]} {
+		entry := testEntry(t, []byte(`{"kind":"remote","remote":{"workspace":"proj","url":"http://`+host+`","timeout_ms":2000,"retries":0}}`))
+		if entry.AllowInsecureTCP {
+			t.Fatal("the test needs the guard on")
+		}
+		if err := newClient(t, entry).Do(context.Background(), Request{Method: "GET", Path: "/x"}, nil); err != nil {
+			t.Fatalf("%s: %v", host, err)
+		}
+	}
+}
+
+func TestCheckTCPPeerAddr(t *testing.T) {
+	for _, address := range []string{"127.0.0.1:80", "127.9.9.9:1", "[::1]:80", "[::ffff:127.0.0.1]:80"} {
+		if err := checkTCPPeerAddr("box", false, address); err != nil {
+			t.Errorf("%s: %v", address, err)
+		}
+	}
+	for _, address := range []string{"192.0.2.7:80", "10.0.0.2:80", "0.0.0.0:80", "[::]:80", "[fe80::1%eth0]:80", "[::ffff:10.0.0.2]:80", "localhost:80", "garbage", ""} {
+		err := checkTCPPeerAddr("box", false, address)
+		if !errors.Is(err, ErrInsecureTCP) || !strings.Contains(err.Error(), "remote box") {
+			t.Errorf("%q: want ErrInsecureTCP, got %v", address, err)
+		}
+		if err := checkTCPPeerAddr("box", true, address); err != nil {
+			t.Errorf("%q with allow_insecure_tcp: %v", address, err)
+		}
+	}
+}

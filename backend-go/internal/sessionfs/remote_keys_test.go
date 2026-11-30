@@ -23,7 +23,7 @@ func newKeysFixture(t *testing.T, workspaceJSON, sessionJSON, profileJSON string
 	t.Helper()
 	f := newWSFixture(t)
 	for _, name := range []string{"boxa", "boxb"} {
-		wsPut(t, filepath.Join(f.global, "remotes", name+".json"), `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj"}}`)
+		wsPut(t, filepath.Join(f.global, "remotes", name+".json"), `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj"}}`)
 	}
 	for key, binding := range map[string]string{"ka": "boxa", "kb": "boxb", "kc": "boxa"} {
 		wsPut(t, filepath.Join(f.global, "auth", "keys", key+".json"), `{"kind":"remote_key","binding":"`+binding+`","token":"`+keySecret+`"}`)
@@ -114,7 +114,7 @@ func TestBrokenRemoteKeysFailTheRunAndNameTheKey(t *testing.T) {
 			_ = os.Chmod(filepath.Join(k.f.global, "auth", "keys", "ka.json"), 0o644)
 		}},
 		"binding with v1 keys": {`{"remote_keys":["ka"]}`, `remote.token_env was removed with workspace layout v1`, func(k keysFixture) {
-			wsPut(t, filepath.Join(k.f.global, "remotes", "boxa.json"), `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","workspace":"proj","token_env":"JAD_REMOTE_X"}}`)
+			wsPut(t, filepath.Join(k.f.global, "remotes", "boxa.json"), `{"kind":"remote","remote":{"url":"http://10.0.0.2:8787","allow_insecure_tcp":true,"workspace":"proj","token_env":"JAD_REMOTE_X"}}`)
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
