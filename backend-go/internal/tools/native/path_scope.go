@@ -3,6 +3,7 @@ package native
 import (
 	"os"
 	"path/filepath"
+	"slices"
 
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
@@ -207,7 +208,7 @@ func environmentPolicyWith(policy sessionfs.NativePathPolicy, execution tools.Ex
 		deny(expand(path))
 	}
 	deny(sandboxTempRoot())
-	for _, path := range otherRunsWorktrees(root) {
+	for _, path := range otherRunsWorktrees(root, sandbox.WorktreeDir) {
 		deny(path)
 	}
 	if !limitReach || sandbox.WholeFileSystemReadable() {
@@ -247,20 +248,25 @@ func environmentPolicyWith(policy sessionfs.NativePathPolicy, execution tools.Ex
 }
 
 // otherRunsWorktrees are the worktree checkouts and admin folders of runs other than the one
-// working in workspace, which no sandbox of that run shows (S4).
-func otherRunsWorktrees(workspace string) []string {
-	common := gitCommonDir(workspace)
-	if common == "" {
-		return nil
+// working in workspace, which no sandbox of that run shows (S4); the checkouts in configured
+// (tools.native.subagent.worktree.dir) are among them.
+func otherRunsWorktrees(workspace, configured string) []string {
+	var folders []string
+	own := ""
+	if common := gitCommonDir(workspace); common != "" {
+		if common, err := filepath.EvalSymlinks(common); err == nil {
+			own = workspaceGitDir(workspace, common)
+			folders = append(folders, filepath.Join(common, "worktrees"), filepath.Join(common, worktree.DefaultDirName))
+		}
 	}
-	common, err := filepath.EvalSymlinks(common)
-	if err != nil {
-		return nil
+	if configured != "" {
+		if real, err := filepath.EvalSymlinks(configured); err == nil && !slices.Contains(folders, real) {
+			folders = append(folders, real)
+		}
 	}
-	own := workspaceGitDir(workspace, common)
 	ownWorkspace, _ := filepath.EvalSymlinks(workspace)
 	var others []string
-	for _, folder := range []string{filepath.Join(common, "worktrees"), filepath.Join(common, worktree.DefaultDirName)} {
+	for _, folder := range folders {
 		entries, err := os.ReadDir(folder)
 		if err != nil {
 			continue

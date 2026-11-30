@@ -170,21 +170,13 @@ func sandboxPathReadable(sandbox *sessionfs.SandboxSettings, scope sandboxReadSc
 				return false
 			}
 		}
-		runs := filepath.Join(gitCommon, worktree.DefaultDirName)
-		if pathInside(target, runs) {
-			kept := false
-			if workspace != "" && workspace != runs && pathInside(workspace, runs) {
-				if rel, err := filepath.Rel(runs, workspace); err == nil {
-					first, _, _ := strings.Cut(rel, string(filepath.Separator))
-					if first != "" && first != "." && first != ".." {
-						kept = pathInside(target, filepath.Join(runs, first))
-					}
-				}
-			}
-			if !kept {
-				return false
-			}
+		if inOtherRun(target, filepath.Join(gitCommon, worktree.DefaultDirName), workspace) {
+			return false
 		}
+	}
+	// The configured worktree folder (SandboxSettings.WorktreeDir) hides other runs the same way.
+	if dir := cleanAbsPath(sandbox.WorktreeDir); dir != "" && dir != workspace && inOtherRun(target, dir, workspace) {
+		return false
 	}
 
 	// User and fixed HidePaths run last and override read, write, and kept roots.
@@ -230,4 +222,21 @@ func cleanAbsPath(path string) string {
 		return ""
 	}
 	return filepath.Clean(path)
+}
+
+// inOtherRun reports whether target lies in runs, the folder that holds one worktree per run,
+// outside the run that holds workspace (the one the sandbox keeps).
+func inOtherRun(target, runs, workspace string) bool {
+	if !pathInside(target, runs) {
+		return false
+	}
+	if workspace != "" && workspace != runs && pathInside(workspace, runs) {
+		if rel, err := filepath.Rel(runs, workspace); err == nil {
+			first, _, _ := strings.Cut(rel, string(filepath.Separator))
+			if first != "" && first != "." && first != ".." {
+				return !pathInside(target, filepath.Join(runs, first))
+			}
+		}
+	}
+	return true
 }

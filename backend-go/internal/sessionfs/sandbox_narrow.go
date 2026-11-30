@@ -93,6 +93,9 @@ func NarrowSandbox(parent, child *SandboxSettings, parentExpand, childExpand San
 		}
 	}
 	narrowed.ProfileData = ""
+	if narrowed.WorktreeDir == "" {
+		narrowed.WorktreeDir = parent.WorktreeDir
+	}
 	// A helper folder stays writable only where the parent lets it: the parent may seal its
 	// folder without it (a tool it does not cover, whose helpers would then run unconfined).
 	narrowed.SealedInner = nil

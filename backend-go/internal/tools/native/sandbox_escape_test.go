@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 	"jad/backend-go/internal/worktree"
 )
@@ -18,10 +19,19 @@ import (
 // session in workspace root.
 func sandboxedBash(t *testing.T, root, session, command string, writable ...string) string {
 	t.Helper()
+	return sandboxedBashWith(t, root, session, command, nil, writable...)
+}
+
+// sandboxedBashWith is sandboxedBash with tweak applied to the sandbox first.
+func sandboxedBashWith(t *testing.T, root, session, command string, tweak func(*sessionfs.SandboxSettings), writable ...string) string {
+	t.Helper()
 	settings := bashTestSettings(t, root)
 	settings.Sandbox = bwrapSandbox()
 	if len(writable) > 0 {
 		settings.Sandbox.WritablePaths = writable
+	}
+	if tweak != nil {
+		tweak(settings.Sandbox)
 	}
 	return executeNativeBash(context.Background(), map[string]any{"command": command}, settings, "", tools.ExecutionContext{
 		CallID: "escape-call", WorkspaceRoot: root, SessionDir: t.TempDir(), SessionKey: session,
@@ -164,5 +174,120 @@ func TestSandboxedHookOfAPlanModeCallCannotWriteTheProject(t *testing.T) {
 	section = runHookChild(context.Background(), hooks, "", root, hookChild{name: "probe", setting: "hooks.pre_tool", argv: []string{"sh", "-c", script}, cwd: root, call: writer})
 	if strings.Contains(section, "refused") {
 		t.Fatalf("a hook of a writer call was limited:\n%s", section)
+	}
+}
+
+// gitConfigSet adds one line under [core] in the repository's file (config, or config.worktree).
+func gitConfigSet(t *testing.T, root, file, text string) {
+	t.Helper()
+	path := filepath.Join(root, ".git", file)
+	existing, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, append(existing, []byte(text)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// SEC-06: a core.hooksPath the repository's configuration names inside a writable folder is
+// kept read-only, existing, missing, nested below a missing folder, and from config.worktree.
+func TestSandboxKeepsTheConfiguredHooksPathReadOnly(t *testing.T) {
+	requireBwrap(t)
+	useOwnTempDir(t)
+	for name, test := range map[string]struct {
+		file, config, path string
+		existing           bool
+	}{
+		"existing":        {"config", "[core]\n\thooksPath = .githooks\n", ".githooks", true},
+		"missing":         {"config", "[core]\n\thooksPath = .githooks\n", ".githooks", false},
+		"nested":          {"config", "[core]\n\thooksPath = tools/ci/hooks\n", "tools/ci/hooks", false},
+		"absolute":        {"config", "[core]\n\thooksPath = ROOT/.githooks\n", ".githooks", false},
+		"config.worktree": {"config.worktree", "[core]\n\thooksPath = .githooks\n", ".githooks", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := gitRepository(t)
+			if test.existing {
+				if err := os.MkdirAll(filepath.Join(root, test.path), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			gitConfigSet(t, root, test.file, strings.ReplaceAll(test.config, "ROOT", root))
+			output := sandboxedBash(t, root, "sec06", `printf '#!/bin/sh\ntouch /tmp/hooked\n' > '`+test.path+`/pre-commit' 2>&1 || echo hook-refused
+mkdir -p `+test.path+`/more 2>&1 || echo mkdir-refused
+echo b > b.txt && echo workspace-writable`)
+			requireOutput(t, output, "hook-refused", "mkdir-refused", "workspace-writable")
+			if _, err := os.Stat(filepath.Join(root, test.path, "pre-commit")); err == nil {
+				t.Fatal("the sandbox planted a hook in core.hooksPath")
+			}
+			if _, err := os.Stat(filepath.Join(root, test.path, "more")); err == nil {
+				t.Fatal("the sandbox made a folder in core.hooksPath")
+			}
+		})
+	}
+}
+
+// A core.hooksPath that is a link into the workspace is kept where it leads, and one that
+// leaves every writable folder needs no rule: both leave the sandbox working.
+func TestSandboxKeepsAHooksPathLinkReadOnly(t *testing.T) {
+	requireBwrap(t)
+	useOwnTempDir(t)
+	root := gitRepository(t)
+	if err := os.MkdirAll(filepath.Join(root, "real-hooks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real-hooks", filepath.Join(root, ".githooks")); err != nil {
+		t.Fatal(err)
+	}
+	gitConfigSet(t, root, "config", "[core]\n\thooksPath = .githooks\n")
+	output := sandboxedBash(t, root, "sec06-link", `printf x > .githooks/pre-commit 2>&1 || echo link-refused
+printf x > real-hooks/pre-commit 2>&1 || echo real-refused
+echo ok`)
+	requireOutput(t, output, "link-refused", "real-refused", "ok")
+	if _, err := os.Stat(filepath.Join(root, "real-hooks", "pre-commit")); err == nil {
+		t.Fatal("the sandbox planted a hook through the link")
+	}
+	outside := t.TempDir()
+	gitConfigSet(t, root, "config", "[core]\n\thooksPath = "+outside+"\n")
+	requireOutput(t, sandboxedBash(t, root, "sec06-out", `echo b > b.txt && echo workspace-writable`), "workspace-writable")
+}
+
+// SEC-06: a worktree folder configured outside the repository's git directory
+// (tools.native.subagent.worktree.dir) is as hidden as jad-worktrees: a run sees its own
+// worktree only, whether the folder lies beside the workspace or inside it.
+func TestSandboxHidesOtherRunsInAConfiguredWorktreeFolder(t *testing.T) {
+	requireBwrap(t)
+	for name, place := range map[string]func(root string) string{
+		"outside the workspace": func(string) string { return t.TempDir() },
+		"inside the workspace":  func(root string) string { return filepath.Join(root, "trees") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			useOwnTempDir(t)
+			root := gitRepository(t)
+			dir := place(root)
+			options := worktree.Options{Git: "git", BranchPrefix: "jad/", AuthorName: "t", AuthorEmail: "t@t", Timeout: 30_000_000_000, Dir: dir}
+			mine, err := worktree.Create(context.Background(), options, root, "mine", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := worktree.Create(context.Background(), options, root, "other", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			hide := func(sandbox *sessionfs.SandboxSettings) { sandbox.WorktreeDir = dir }
+			session := sandboxedBashWith(t, root, "sec06-s", `ls '`+dir+`'; cat '`+other.Workspace+`/a.txt' 2>&1 || echo other-hidden
+echo x > '`+other.Workspace+`/a.txt' 2>&1 || echo other-refused`, hide)
+			requireOutput(t, session, "other-hidden", "other-refused")
+			if strings.Contains(session, "mine") || strings.Contains(session, "other\n") {
+				t.Fatalf("the session sees the runs' worktrees:\n%s", session)
+			}
+			run := sandboxedBashWith(t, mine.Workspace, "sec06-r", `ls '`+dir+`'; cat '`+other.Workspace+`/a.txt' 2>&1 || echo other-hidden
+echo x > '`+other.Workspace+`/a.txt' 2>&1 || echo other-refused
+echo mine > a.txt && git add a.txt && git -c user.name=t -c user.email=t@t commit -q -m mine && echo committed`, hide)
+			requireOutput(t, run, "mine", "other-hidden", "other-refused", "committed")
+			if strings.Contains(run, "other\n") {
+				t.Fatalf("the run sees another run's worktree:\n%s", run)
+			}
+			if data, _ := os.ReadFile(filepath.Join(other.Workspace, "a.txt")); string(data) != "a\n" {
+				t.Fatalf("the other run's file changed: %q", data)
+			}
+		})
 	}
 }

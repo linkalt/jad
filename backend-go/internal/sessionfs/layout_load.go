@@ -331,6 +331,7 @@ func (c *layoutCompose) loadAgentToolsets(config *SessionConfig, selected catalo
 					c.addFixedHidePaths(derived.Sandbox)
 				}
 				c.setPlanSandboxReadOnlyPaths(derived, c.readOnly)
+				setDerivedWorktreeDir(&derived, config.NativeSubagent.Worktree.Dir)
 				if config.AgentToolsets == nil {
 					config.AgentToolsets = make(map[string]SessionConfig)
 				}
@@ -373,6 +374,7 @@ func (c *layoutCompose) finishSandbox(config *SessionConfig) error {
 	if err := c.resolveAgentSandboxes(config, readOnly); err != nil {
 		return err
 	}
+	setWorktreeDir(config)
 	return c.checkProfileStateWrites(*config)
 }
 

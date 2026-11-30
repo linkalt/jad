@@ -264,25 +264,42 @@ func sandboxFixedRules(place sandboxPlace, writable []string, sandbox *sessionfs
 		}
 		rules = append(rules, sandboxRule{kind: sandboxHide, path: root, dir: true, keep: keep})
 	}
-	common := gitCommonDir(place.workspace)
+	common, ownGitDir := "", ""
+	if found := gitCommonDir(place.workspace); found != "" {
+		if resolved, err := filepath.EvalSymlinks(found); err == nil {
+			common, ownGitDir = resolved, workspaceGitDir(place.workspace, resolved)
+		}
+	}
+	defaultRuns := ""
+	if common != "" {
+		rules = append(rules, sandboxGitDirRules(place, common, ownGitDir, writable)...)
+		defaultRuns = filepath.Join(common, worktree.DefaultDirName)
+	}
+	// The configured worktree folder (tools.native.subagent.worktree.dir) holds runs like
+	// jad-worktrees does, wherever it is, in a repository or not.
+	if rule, ok := sandboxWorktreeDirRule(place, sandbox.WorktreeDir, defaultRuns, writable, visible); ok {
+		rules = append(rules, rule)
+	}
 	if common == "" {
 		return rules
 	}
-	common, err := filepath.EvalSymlinks(common)
-	if err != nil {
-		return rules
-	}
-	ownGitDir := workspaceGitDir(place.workspace, common)
+	rules = append(rules, linkedWorktreeRules(place.workspace, common, ownGitDir, writable)...)
+	// Last: a hide rule shows its kept folders again from the host, which would undo these.
+	return append(rules, sandboxHooksPathRules(place, common, ownGitDir, writable, rules)...)
+}
+
+// sandboxGitDirRules are the fixed rules of the repository's git folder common (resolved) and
+// ownGitDir, the call's own checkout's: common pinned with its hooks and configuration files
+// read-only where a writable path covers it, and the other runs' worktree admin folders and
+// checkouts hidden, the call's own kept.
+func sandboxGitDirRules(place sandboxPlace, common, ownGitDir string, writable []string) []sandboxRule {
+	var rules []sandboxRule
 	if insideAny(common, writable) {
 		rules = append(rules, sandboxRule{kind: sandboxPin, path: common, dir: true})
 		hooks := filepath.Join(common, "hooks")
 		_, statErr := os.Lstat(hooks)
 		rules = append(rules, sandboxRule{kind: sandboxReadOnly, path: hooks, dir: true, missing: statErr != nil})
-		configs := []string{filepath.Join(common, "config"), filepath.Join(common, "config.worktree")}
-		if ownGitDir != common {
-			configs = append(configs, filepath.Join(ownGitDir, "config.worktree"))
-		}
-		for _, config := range configs {
+		for _, config := range gitConfigFilesOf(common, ownGitDir) {
 			if info, err := os.Lstat(config); err == nil && info.Mode().IsRegular() {
 				rules = append(rules, sandboxRule{kind: sandboxReadOnly, path: config})
 			}
@@ -299,15 +316,54 @@ func sandboxFixedRules(place sandboxPlace, writable []string, sandbox *sessionfs
 	}
 	runs := filepath.Join(common, worktree.DefaultDirName)
 	if info, err := os.Lstat(runs); err == nil && info.IsDir() {
-		var keep []sandboxKeep
-		if workspace, err := filepath.EvalSymlinks(place.workspace); err == nil && pathInside(workspace, runs) && workspace != runs {
-			relative, _ := filepath.Rel(runs, workspace)
-			first, _, _ := strings.Cut(relative, string(filepath.Separator))
-			keep = append(keep, sandboxKeepOf(filepath.Join(runs, first), writable))
-		}
-		rules = append(rules, sandboxRule{kind: sandboxHide, path: runs, dir: true, keep: keep})
+		workspace, _ := filepath.EvalSymlinks(place.workspace)
+		rules = append(rules, worktreeRunsRule(runs, workspace, writable))
 	}
-	return append(rules, linkedWorktreeRules(place.workspace, common, ownGitDir, writable)...)
+	return rules
+}
+
+// gitConfigFilesOf are the configuration files that can set core.hooksPath or hold the
+// settings the fixed rules protect: the repository's own and each worktree's.
+func gitConfigFilesOf(common, ownGitDir string) []string {
+	configs := []string{filepath.Join(common, "config"), filepath.Join(common, "config.worktree")}
+	if ownGitDir != common {
+		configs = append(configs, filepath.Join(ownGitDir, "config.worktree"))
+	}
+	return configs
+}
+
+// worktreeRunsRule hides the folder runs, which holds one worktree per run, keeping only the
+// run that holds workspace (resolved; empty or elsewhere keeps none).
+func worktreeRunsRule(runs, workspace string, writable []string) sandboxRule {
+	var keep []sandboxKeep
+	if workspace != "" && pathInside(workspace, runs) && workspace != runs {
+		relative, _ := filepath.Rel(runs, workspace)
+		first, _, _ := strings.Cut(relative, string(filepath.Separator))
+		keep = append(keep, sandboxKeepOf(filepath.Join(runs, first), writable))
+	}
+	return sandboxRule{kind: sandboxHide, path: runs, dir: true, keep: keep}
+}
+
+// sandboxWorktreeDirRule hides the configured worktree folder dir (SandboxSettings.WorktreeDir)
+// but for the call's own run. None when it is not set, is not a folder, is the repository's own
+// jad-worktrees folder (defaultRuns, already hidden), is out of the sandbox's sight, or is the
+// call's own workspace (hiding it would hide the call's own files).
+func sandboxWorktreeDirRule(place sandboxPlace, dir, defaultRuns string, writable []string, visible func(string) bool) (sandboxRule, bool) {
+	if dir == "" {
+		return sandboxRule{}, false
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil || real == defaultRuns || !visible(real) {
+		return sandboxRule{}, false
+	}
+	if info, err := os.Stat(real); err != nil || !info.IsDir() {
+		return sandboxRule{}, false
+	}
+	workspace, _ := filepath.EvalSymlinks(place.workspace)
+	if workspace == real {
+		return sandboxRule{}, false
+	}
+	return worktreeRunsRule(real, workspace, writable), true
 }
 
 // linkedWorktreeRules keep the pointers of a linked worktree read-only where a writable path

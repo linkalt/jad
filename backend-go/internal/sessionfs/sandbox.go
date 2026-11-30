@@ -233,6 +233,11 @@ type SandboxSettings struct {
 	ProfileData   string   `json:",omitempty"`
 	// Isolation is how a delegated run that uses this sandbox works (sandbox.isolation).
 	Isolation SandboxIsolation `json:",omitzero"`
+	// WorktreeDir is tools.native.subagent.worktree.dir, the folder that holds each isolated
+	// run's worktree when it is not the repository's own jad-worktrees folder. The loader sets
+	// it (it is no sandbox property); every bwrap or seatbelt sandbox hides it but for the
+	// call's own run, as it hides the other runs' folders in jad-worktrees.
+	WorktreeDir string `json:",omitempty"`
 }
 
 // SandboxIsolation is sandbox.isolation, read even when the sandbox is not enabled, since a

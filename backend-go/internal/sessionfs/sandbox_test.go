@@ -229,6 +229,8 @@ func TestSandboxSchemaAgreesWithTheLoader(t *testing.T) {
 		{`{"isolation":{"share_paths":["../up"]}}`, false},
 		{`{"isolation":{"share_paths":[""]}}`, false},
 		{`{"tools":["lsp"],"read":{"paths":["/"]}}`, true},
+		{`{"worktree_dir":"/var/trees"}`, false},
+		{`{"WorktreeDir":"/var/trees"}`, false},
 	} {
 		if got := schemaAccepts(t, schema, `{"sandbox":`+test.raw+`}`); got != test.accept {
 			t.Errorf("schema accepts %s = %v, want %v", test.raw, got, test.accept)

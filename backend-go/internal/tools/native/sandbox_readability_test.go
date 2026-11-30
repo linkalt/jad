@@ -756,3 +756,44 @@ func TestSandboxPathReadableAgreesWithLiveBwrap(t *testing.T) {
 		}
 	}
 }
+
+// The configured worktree folder hides the other runs' worktrees from the readability check,
+// the sandbox rules (sandboxWorktreeDirRule) and the in-process tools' policy alike.
+func TestConfiguredWorktreeDirHidesOtherRuns(t *testing.T) {
+	dir := "/srv/trees"
+	sandbox := &sessionfs.SandboxSettings{Backend: sessionfs.SandboxBackendBwrap, ReadPaths: []string{"/"}, WorktreeDir: dir}
+	plain := *sandbox
+	plain.WorktreeDir = ""
+	scope := sandboxReadScope{workspace: dir + "/mine", cwd: dir + "/mine"}
+	for target, want := range map[string]bool{
+		dir + "/mine/a.txt":  true,
+		dir + "/other/a.txt": false,
+		dir + "/other":       false,
+		"/srv/elsewhere/a":   true,
+	} {
+		if got := sandboxPathReadable(sandbox, scope, target); got != want {
+			t.Errorf("readable(%s) = %v, want %v", target, got, want)
+		}
+	}
+	if !sandboxPathReadable(&plain, scope, dir+"/other/a.txt") {
+		t.Error("another run's worktree is hidden without a configured folder")
+	}
+	outside := sandboxReadScope{workspace: "/work/proj", cwd: "/work/proj"}
+	if sandboxPathReadable(sandbox, outside, dir+"/mine/a.txt") || !sandboxPathReadable(sandbox, outside, "/work/proj/a.txt") {
+		t.Error("a session outside the folder sees a run's worktree, or lost its own")
+	}
+
+	// Real folders: the other runs of the configured folder, whatever the repository.
+	real := t.TempDir()
+	for _, name := range []string{"mine", "other"} {
+		if err := os.Mkdir(filepath.Join(real, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := otherRunsWorktrees(filepath.Join(real, "mine"), real), []string{filepath.Join(real, "other")}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("other runs = %v, want %v", got, want)
+	}
+	if got := otherRunsWorktrees(filepath.Join(real, "mine"), ""); got != nil {
+		t.Fatalf("other runs without a configured folder = %v", got)
+	}
+}
