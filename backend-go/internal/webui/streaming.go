@@ -3,6 +3,7 @@ package webui
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,8 @@ type StreamingRun struct {
 	// summary keeps FieldsFromParts(parts) current, so a snapshot per delta does not
 	// join every text part again (which made a long multi-step answer quadratic).
 	summary summaryCache
+	// mark is the state Mark kept, for Rewind; nil before the first Mark.
+	mark *StreamingRun
 }
 
 // summaryCache caches the message-level text and reasoning of a run's parts. valid is
@@ -176,6 +179,53 @@ func NewStreamingRun(id, timestamp string) *StreamingRun {
 		steps:                make([]Step, 0),
 		callIDsByItemID:      make(map[string]string),
 		callIDsByOutputIndex: make(map[int]string),
+	}
+}
+
+// Mark keeps the run's state for Rewind. A caller marks where a response attempt that may
+// be sent again begins (before its first event).
+func (r *StreamingRun) Mark() {
+	if r != nil {
+		r.mark = r.copyState()
+	}
+}
+
+// Rewind returns the run to the state of the last Mark, dropping what the events since then
+// showed (the attempt whose stream broke), and reports whether there was a Mark. What was
+// shown before the Mark (earlier responses, their tool calls and results) stays.
+func (r *StreamingRun) Rewind() bool {
+	if r == nil || r.mark == nil {
+		return false
+	}
+	mark := r.mark
+	// A copy, so a second Rewind to the same Mark finds it unchanged.
+	*r = *mark.copyState()
+	r.mark = mark
+	return true
+}
+
+// copyState is a copy of the run that shares nothing it changes, without its Mark. The
+// caches start empty (a filled strings.Builder must not be copied): with deltaPart 0 the
+// next delta appends to its part through appendTextPart, and the summary rebuilds.
+func (r *StreamingRun) copyState() *StreamingRun {
+	return &StreamingRun{
+		id:                         r.id,
+		timestamp:                  r.timestamp,
+		parts:                      cloneParts(r.parts),
+		steps:                      slices.Clone(r.steps),
+		currentStepIsFallback:      r.currentStepIsFallback,
+		callIDsByItemID:            maps.Clone(r.callIDsByItemID),
+		callIDsByOutputIndex:       maps.Clone(r.callIDsByOutputIndex),
+		hostedRawLimit:             r.hostedRawLimit,
+		responseIDs:                slices.Clone(r.responseIDs),
+		responseIDsInvalid:         r.responseIDsInvalid,
+		hasCurrentResponse:         r.hasCurrentResponse,
+		currentResponseID:          r.currentResponseID,
+		currentResponseVisible:     r.currentResponseVisible,
+		currentResponseClosed:      r.currentResponseClosed,
+		currentCompletedSawEmptyID: r.currentCompletedSawEmptyID,
+		currentResponseCalls:       slices.Clone(r.currentResponseCalls),
+		callResponseIDs:            maps.Clone(r.callResponseIDs),
 	}
 }
 

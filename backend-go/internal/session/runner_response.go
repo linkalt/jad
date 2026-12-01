@@ -49,7 +49,7 @@ func (r *Runner) runResponse(ctx context.Context, request json.RawMessage, sessi
 	stagedItems := make(map[int64]json.RawMessage)
 	nextOutputIndex := int64(0)
 	terminalCommitted := false
-	streamErr := r.streamer.Stream(ctx, request, func(event responses.Event) error {
+	handle := func(event responses.Event) error {
 		result.providerEventDelivered = true
 		if err := ensureTurn(); err != nil {
 			return err
@@ -145,6 +145,15 @@ func (r *Runner) runResponse(ctx context.Context, request json.RawMessage, sessi
 		default:
 			return nil
 		}
+	}
+	streamErr := r.streamer.Stream(ctx, request, func(event responses.Event) error {
+		err := handle(event)
+		if err != nil && !errors.Is(err, errTerminalResponseCommitted) {
+			// The run's own handling failed (or the provider sent response.failed): not a
+			// broken stream, so a mid-stream retry must not send the response again.
+			result.streamHandlerFailed = true
+		}
+		return err
 	})
 	if streamErr != nil && !errors.Is(streamErr, errTerminalResponseCommitted) {
 		return result, streamErr
@@ -153,7 +162,7 @@ func (r *Runner) runResponse(ctx context.Context, request json.RawMessage, sessi
 		if streamErr != nil {
 			return result, streamErr
 		}
-		return result, errors.New("Responses stream ended before response.completed")
+		return result, errPrematureStreamEnd
 	}
 	return result, nil
 }

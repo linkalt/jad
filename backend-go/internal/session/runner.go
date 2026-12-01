@@ -25,13 +25,17 @@ import (
 	"jad/backend-go/internal/promptcache"
 	"jad/backend-go/internal/responses"
 	"jad/backend-go/internal/tools"
-	"jad/backend-go/internal/tracing"
 	"jad/backend-go/internal/transcript"
 )
 
 const maxSafeJSONInteger int64 = 9007199254740991
 
 var errTerminalResponseCommitted = errors.New("terminal response committed")
+
+// errPrematureStreamEnd is a stream that ended with no error before response.completed or
+// response.incomplete: the connection was cut between events. A mid-stream retry may send
+// the response again.
+var errPrematureStreamEnd = errors.New("Responses stream ended before response.completed")
 
 // ModelSettings is the subset of loaded model configuration needed to build a
 // Responses API request. Request preserves arbitrary model.request fields.
@@ -191,7 +195,15 @@ type RunOptions struct {
 	NextSessionTurn func() (int64, error)
 	// OnUsageChanged runs after an automatic compaction rewrote the transcript.
 	OnUsageChanged func()
-	MaxToolRounds  int
+	// MidStreamRetry, when not nil, sends a response again when its stream broke after the
+	// provider's first event and before the response was committed. Nil never does.
+	MidStreamRetry *MidStreamRetry
+	// OnStreamReset, when not nil, is called just before such a retry starts: what the
+	// events of the broken attempt showed (OnEvent) is to be dropped, while what earlier
+	// responses of the run showed stays. The broken attempt's OnTurnStarted came before its
+	// first event, so a caller can keep the state to return to there.
+	OnStreamReset func()
+	MaxToolRounds int
 	// MaxRunCostUSD is the most one run may cost, by the CostMeter of its context, before
 	// it starts another round; zero means no cap. Run gives every run a meter of its own.
 	MaxRunCostUSD float64
@@ -404,6 +416,9 @@ type RunResult struct {
 	// providerEventDelivered tracks whether streamer.Stream invoked its event callback
 	// at least once for this response attempt so pre-event retries stay strictly bounded.
 	providerEventDelivered bool
+	// streamHandlerFailed is set when the attempt's own handling of an event failed, a
+	// response.failed or error event included; such an attempt is never retried mid-stream.
+	streamHandlerFailed bool
 }
 
 // Runner serializes runs for one session and composes transcript persistence
@@ -983,10 +998,10 @@ func (r *Runner) sendRequest(ctx context.Context, run *runRounds, round int, res
 				})
 			}
 		}
-		return r.sendModelRequest(ctx, run.sessionTurn, round, responseTurnID, request, run.options)
+		return r.sendModelRequest(ctx, run, round, responseTurnID, request)
 	}
 
-	responseResult, err := r.sendModelRequest(ctx, run.sessionTurn, round, responseTurnID, request, run.options)
+	responseResult, err := r.sendModelRequest(ctx, run, round, responseTurnID, request)
 	if !r.imageInputRetryAllowed(ctx, err, responseResult) {
 		return responseResult, err
 	}
@@ -1002,14 +1017,7 @@ func (r *Runner) sendRequest(ctx context.Context, run *runRounds, round int, res
 			"reason":         "image_input_unsupported",
 		})
 	}
-	return r.sendModelRequest(ctx, run.sessionTurn, round, responseTurnID+"-tool-images-omitted", rewritten, run.options)
-}
-
-func (r *Runner) sendModelRequest(ctx context.Context, sessionTurn int64, round int, responseTurnID string, request json.RawMessage, options RunOptions) (RunResult, error) {
-	roundCtx, roundSpan := tracing.StartModelRequest(ctx, r.settings.Model, round)
-	responseResult, err := r.runResponse(roundCtx, request, sessionTurn, int64(round+1), responseTurnID, options)
-	tracing.EndModelRequest(roundSpan, responseResult.Event, err)
-	return responseResult, err
+	return r.sendModelRequest(ctx, run, round, responseTurnID+"-tool-images-omitted", rewritten)
 }
 
 func (r *Runner) imageInputRetryAllowed(ctx context.Context, err error, result RunResult) bool {

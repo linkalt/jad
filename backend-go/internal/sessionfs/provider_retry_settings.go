@@ -12,13 +12,18 @@ const (
 	maxProviderRetryInitialDelayMS     = 60_000
 	defaultProviderRetryMaxDelayMS     = 8_000
 	maxProviderRetryMaxDelayMS         = 600_000
+	// Retrying a response whose stream broke is opt-in: the default keeps the old rule that
+	// a failure after the first event ends the run.
+	defaultProviderRetryMidStreamRetries = 0
+	maxProviderRetryMidStreamRetries     = 10
 )
 
-var providerRetryKeys = []string{"initial_delay_ms", "max_delay_ms", "max_retries"}
+var providerRetryKeys = []string{"initial_delay_ms", "max_delay_ms", "max_retries", "mid_stream_retries"}
 
 // ProviderRetrySettings controls how a failed request to the model provider is retried.
-// It applies to the request that opens a response stream only: once events have arrived,
-// partial output was already shown, so a failure after that point is never retried.
+// MaxRetries applies to the request that opens a response stream. A response whose stream
+// broke after its first event is sent again only when MidStreamRetries allows it, and only
+// before the response was committed.
 type ProviderRetrySettings struct {
 	// MaxRetries is the number of retries after the first attempt; 0 turns retrying off.
 	MaxRetries int64
@@ -27,6 +32,11 @@ type ProviderRetrySettings struct {
 	// MaxDelayMS is the longest wait between attempts. A Retry-After the provider sends
 	// is used instead of the backoff, capped to this.
 	MaxDelayMS int64
+	// MidStreamRetries is how many times one response is sent again after its stream broke
+	// (ended early, or the connection dropped) once events had arrived; 0 turns it off. The
+	// partial attempt is discarded: nothing of it reaches the transcript. The waits are the
+	// same backoff as MaxRetries'.
+	MidStreamRetries int64
 }
 
 // normalizeProviderRetrySettings reads the `provider_retry` node. Only an absent key takes
@@ -70,6 +80,9 @@ func normalizeProviderRetrySettings(raw json.RawMessage, settingPath string) (Pr
 		return ProviderRetrySettings{}, configError("%s: provider_retry.initial_delay_ms must not exceed max_delay_ms", settingPath)
 	}
 	if settings.MaxRetries, err = bounded("max_retries", defaultProviderRetryMaxRetries, 0, maxProviderRetryMaxRetries); err != nil {
+		return ProviderRetrySettings{}, err
+	}
+	if settings.MidStreamRetries, err = bounded("mid_stream_retries", defaultProviderRetryMidStreamRetries, 0, maxProviderRetryMidStreamRetries); err != nil {
 		return ProviderRetrySettings{}, err
 	}
 	return settings, nil

@@ -87,6 +87,11 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 	// Run) adds into this one, which the usage events report.
 	meter := session.NewCostMeter(nil)
 	ctx = session.WithCostMeter(ctx, meter)
+	// Where the current response attempt began: a mid-stream retry (OnStreamReset) returns
+	// the live message and the cached text there, keeping what earlier responses showed.
+	// Every callback below runs on the runner's goroutine.
+	markedContent := 0
+	shownSinceMark := false
 	result, err := runner.Run(ctx, input, session.RunOptions{
 		TurnID:          run.turnID,
 		ClientMessageID: run.clientMessageID,
@@ -110,6 +115,29 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 		},
 		OnTurnStarted: func(partialContentPath string) {
 			run.setPartialContentPath(partialContentPath)
+			normalizedRun.Mark()
+			markedContent = run.contentLength()
+			shownSinceMark = false
+		},
+		OnStreamReset: func() {
+			normalizedRun.Rewind()
+			run.rewindContent(markedContent)
+			if !shownSinceMark {
+				return
+			}
+			shownSinceMark = false
+			// The snapshot still waiting shows the broken attempt: it is dropped, and the
+			// message as it was before the attempt replaces what the clients were shown.
+			emitter.discard()
+			message := normalizedRun.Message("streaming")
+			if message.Parts == nil {
+				// An attempt in the run's first response leaves no part: a client reads
+				// a message only when its parts are a list.
+				message.Parts = []webui.Part{}
+			}
+			if err := emitter.push(message); err != nil {
+				logger.Warn("failed to publish the message reset for a stream retry", slog.Any("error", err))
+			}
 		},
 		OnResponseCommitted: func(event json.RawMessage, _ transcript.CommitResult) {
 			if run.onCommitted != nil {
@@ -140,6 +168,7 @@ func (h *Handler) executeRun(run *activeRun, runner RunSession, input json.RawMe
 			if !changed {
 				return nil
 			}
+			shownSinceMark = true
 			return emitter.push(message)
 		},
 		OnToolResultWithMeta: func(item json.RawMessage, meta *transcript.ToolMeta) {

@@ -264,6 +264,7 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 		AppendLimit:   r.config.Compaction.AppendLimit,
 		Overflow:      overflowSettings(r.config, r.resolver.logger, r.reference),
 	}
+	options.MidStreamRetry = midStreamRetry(r.config.ProviderRetry, r.resolver.logger)
 	options.NextSessionTurn = nextSessionTurn
 	options.CompactHistory = func(compaction transcript.CompactionOptions) (transcript.CompactionResult, error) {
 		hooked := r.fireHook(ctx, r.config.Model.APIKeyEnv, native.RunEvent{Event: native.HookEventPreCompact, TurnID: options.TurnID, Trigger: native.CompactTriggerAutomatic}, options.OnHookReport)

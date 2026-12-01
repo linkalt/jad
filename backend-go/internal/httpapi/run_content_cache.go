@@ -142,6 +142,39 @@ func (c *runContentCache) Snapshot() string {
 	return string(content)
 }
 
+// Rewind drops the text appended after the cache held n bytes (its Length then): the
+// response attempt that streamed it broke and is sent again, so the retry's text must not
+// follow it. A cut by the fallback cap before n stays.
+func (c *runContentCache) Rewind(n int) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || n < 0 || int64(n) >= c.total.Load() {
+		return
+	}
+	if c.file != nil && !c.fallback {
+		if c.flushPendingLocked() {
+			c.rollbackWriteLocked(int64(n))
+			c.total.Store(int64(n))
+			return
+		}
+		// The flush failed and the cache went to memory: that is cut below.
+	}
+	if c.fallback {
+		if n < len(c.memory) {
+			// What is left is whole: the cap only ever drops the end.
+			c.memory = c.memory[:n]
+			c.truncated = false
+		}
+		c.total.Store(int64(len(c.memory)))
+		return
+	}
+	c.memory = c.memory[:min(n, len(c.memory))]
+	c.total.Store(int64(len(c.memory)))
+}
+
 // memoryTextLocked is the first n bytes of memory, followed by the truncation marker
 // when n reaches the end of a truncated cache.
 func (c *runContentCache) memoryTextLocked(n int) string {

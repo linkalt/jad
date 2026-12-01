@@ -812,6 +812,22 @@ func (r *activeRun) cacheContent(delta string) {
 	}
 }
 
+// contentLength is the bytes of streamed text the run's content cache holds.
+func (r *activeRun) contentLength() int {
+	r.mu.Lock()
+	cache := r.content
+	r.mu.Unlock()
+	return cache.Length()
+}
+
+// rewindContent drops the streamed text cached after it held n bytes.
+func (r *activeRun) rewindContent(n int) {
+	r.mu.Lock()
+	cache := r.content
+	r.mu.Unlock()
+	cache.Rewind(n)
+}
+
 func (r *activeRun) currentMessage() *webUIMessage {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -824,7 +840,7 @@ func (r *activeRun) currentMessage() *webUIMessage {
 
 func (r *activeRun) snapshotMessageLocked() webUIMessage {
 	message := *r.latestMessage
-	message.Parts = append([]webui.Part(nil), message.Parts...)
+	message.Parts = slices.Clone(message.Parts)
 	message.ResponseIDs = slices.Clone(message.ResponseIDs)
 	if !r.contentFinal && r.content != nil && message.Text == "" {
 		injectContent(&message, r.content.Snapshot())

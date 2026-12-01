@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/sessionfs/layouttest"
 )
 
@@ -26,7 +27,10 @@ type retryFixture struct {
 	providerHit atomic.Int32
 	// failures is how many requests fail before the provider answers normally.
 	failures atomic.Int32
-	status   int
+	// cuts is how many requests, after the failures, stream one text delta and then lose
+	// the connection before response.completed.
+	cuts   atomic.Int32
+	status int
 }
 
 func newRetryFixture(t *testing.T, providerRetry string, status int) *retryFixture {
@@ -41,6 +45,14 @@ func newRetryFixture(t *testing.T, providerRetry string, status int) *retryFixtu
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
+		if fixture.cuts.Add(-1) >= 0 {
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", `{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"lost words"}`)
+			w.(http.Flusher).Flush()
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
 		for _, event := range []string{
 			`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"recovered"}]}}`,
 			`{"type":"response.completed","response":{"id":"resp-1","status":"completed","model":"gpt-test","output":[]}}`,
@@ -225,6 +237,86 @@ func TestARequestThatWorksFirstTimeSendsNoProviderRetryEvent(t *testing.T) {
 	stream, _ := f.run(0)
 	if strings.Contains(stream, "provider_retry") {
 		t.Fatalf("unexpected provider_retry event:\n%s", stream)
+	}
+}
+
+// runCut is run with the first cuts responses losing their connection mid-stream.
+func (f *retryFixture) runCut(cuts int32) (string, int32) {
+	f.t.Helper()
+	f.cuts.Store(cuts)
+	return f.run(0)
+}
+
+// transcriptRecords is messages.jsonl and its record count.
+func (f *retryFixture) transcriptRecords() (string, int) {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.stateDir, "messages.jsonl"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return string(data), strings.Count(strings.TrimSpace(string(data)), "\n") + 1
+}
+
+func TestProviderRetryMidStreamRetriesABrokenStreamThroughARealRun(t *testing.T) {
+	f := newRetryFixture(t, `{"mid_stream_retries":1,"initial_delay_ms":1,"max_delay_ms":20}`, http.StatusTooManyRequests)
+	stream, requests := f.runCut(1)
+	if requests != 2 {
+		t.Fatalf("provider requests = %d, want the broken one and its retry", requests)
+	}
+	completed := strings.Index(stream, "event: completed")
+	if completed < 0 || strings.Contains(stream, "event: error") {
+		t.Fatalf("the run should have completed after the retry:\n%s", stream)
+	}
+	if strings.Contains(stream[completed:], "lost words") || !strings.Contains(stream[completed:], "recovered") {
+		t.Fatalf("the completed message must hold the retry's answer only:\n%s", stream[completed:])
+	}
+	// One wait and its clear, before the response: a cut stream has no status.
+	if got := strings.Count(stream, "event: provider_retry"); got != 2 {
+		t.Fatalf("provider_retry events = %d, want a wait and a clear:\n%s", got, stream)
+	}
+	for _, want := range []string{`"attempt":1`, `"max_retries":1`, `"status":null`, `"waiting":null`} {
+		if !strings.Contains(stream, want) {
+			t.Errorf("stream lacks %s:\n%s", want, stream)
+		}
+	}
+	if last := strings.LastIndex(stream, "event: provider_retry"); last > completed {
+		t.Fatalf("the notice was cleared after the run completed:\n%s", stream)
+	}
+	if records, count := f.transcriptRecords(); count != 2 || strings.Contains(records, "lost words") {
+		t.Fatalf("transcript has %d records, want 2 and nothing of the broken attempt:\n%s", count, records)
+	}
+}
+
+func TestProviderRetryWithoutMidStreamRetriesFailsABrokenStream(t *testing.T) {
+	f := newRetryFixture(t, `{"max_retries":3,"initial_delay_ms":1,"max_delay_ms":20}`, http.StatusTooManyRequests)
+	stream, requests := f.runCut(1)
+	if requests != 1 || !strings.Contains(stream, "event: error") || strings.Contains(stream, "provider_retry") {
+		t.Fatalf("requests = %d; a broken stream must fail the run unretried by default:\n%s", requests, stream)
+	}
+	if records, count := f.transcriptRecords(); count != 1 || strings.Contains(records, "lost words") {
+		t.Fatalf("transcript has %d records, want only the user message:\n%s", count, records)
+	}
+}
+
+// mid_stream_retries is read with the rest of the session's settings for every run, so a
+// changed value reaches the next run without a restart.
+func TestProviderRetryMidStreamRetriesChangedBetweenRunsTakesEffectOnTheNextRun(t *testing.T) {
+	f := newRetryFixture(t, `{"initial_delay_ms":1,"max_delay_ms":20}`, http.StatusTooManyRequests)
+	if stream, requests := f.runCut(1); requests != 1 || !strings.Contains(stream, "event: error") {
+		t.Fatalf("without mid_stream_retries: requests = %d\n%s", requests, stream)
+	}
+	f.writeSetting(`{"mid_stream_retries":2,"initial_delay_ms":1,"max_delay_ms":20}`)
+	if stream, requests := f.runCut(2); requests != 3 || !strings.Contains(stream, "event: completed") {
+		t.Fatalf("after setting mid_stream_retries 2: requests = %d, want 3\n%s", requests, stream)
+	}
+}
+
+func TestFingerprintRunnerChangesWithMidStreamRetries(t *testing.T) {
+	var config sessionfs.SessionConfig
+	before := fingerprintRunner(config, "key")
+	config.ProviderRetry.MidStreamRetries = 1
+	if fingerprintRunner(config, "key") == before {
+		t.Fatal("a changed provider_retry.mid_stream_retries must change the runner's fingerprint")
 	}
 }
 

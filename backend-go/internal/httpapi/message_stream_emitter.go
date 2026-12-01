@@ -161,7 +161,8 @@ func appendOnlyPartIndex(previous *webui.Message, next webui.Message) (int, bool
 }
 
 func cloneStreamMessage(message webui.Message) webui.Message {
-	message.Parts = append([]webui.Part(nil), message.Parts...)
+	// An empty list stays a list: a stream retry's reset can leave no part (OnStreamReset).
+	message.Parts = slices.Clone(message.Parts)
 	for index := range message.Parts {
 		if message.Parts[index].Arguments != nil {
 			value := *message.Parts[index].Arguments

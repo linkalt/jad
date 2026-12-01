@@ -613,7 +613,7 @@
     "retries": 3
    }
   },
-  "error": "provider_retry.retries is not supported; supported keys are initial_delay_ms, max_delay_ms, max_retries"
+  "error": "provider_retry.retries is not supported; supported keys are initial_delay_ms, max_delay_ms, max_retries, mid_stream_retries"
  },
  {
   "name": "provider retry misspelt key",

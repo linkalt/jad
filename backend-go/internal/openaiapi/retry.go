@@ -20,8 +20,10 @@ import (
 
 // RetryConfig controls how a failed request that opens a response stream is retried.
 // It mirrors the TypeScript backend's provider-retry module, which has the same rules.
-// Only the opening request is retried: once events have arrived, partial output was
-// already shown and staged, so a failure after that point is never retried.
+// The client retries only the opening request: once events have arrived, partial output
+// was already shown and staged, so Stream never retries a failure after that point. The
+// session runner may send the whole response again (provider_retry.mid_stream_retries),
+// waiting MidStreamRetryWait of the same config.
 type RetryConfig struct {
 	// MaxRetries is the number of retries after the first attempt; 0 turns retrying off.
 	MaxRetries int
@@ -94,6 +96,37 @@ func isRetryableError(err error) bool {
 	}
 	var netError net.Error
 	return errors.As(err, &netError)
+}
+
+// IsMidStreamRetryableError reports whether a stream that broke after its first event is
+// worth sending again (provider_retry.mid_stream_retries): the stream was cut (io.EOF,
+// io.ErrUnexpectedEOF), the connection dropped or was reset, or the provider answered with
+// a status isRetryableError retries. A stop, a deadline, a stream the idle guard ended (it
+// may be a model that is still thinking), an image the provider refuses and every failure
+// isRetryableError refuses (a permanent transport error, a URL that cannot be parsed, any
+// other 4xx) are not. The caller rules out a response.failed or error event, a context
+// overflow and a failure of its own event handler.
+func IsMidStreamRetryableError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var idle interface{ IdleTimeout() time.Duration }
+	if errors.As(err, &idle) {
+		return false
+	}
+	var unsupported interface{ ImageInputUnsupported() bool }
+	if errors.As(err, &unsupported) && unsupported.ImageInputUnsupported() {
+		return false
+	}
+	return isRetryableError(err)
+}
+
+// MidStreamRetryWait is the wait before mid-stream retry number attempt (0 for the first)
+// after err, with the same backoff, Retry-After and cap as the opening request's retries,
+// and the provider status that caused it (0 for a transport failure or a cut stream).
+func MidStreamRetryWait(config RetryConfig, attempt int, err error) (time.Duration, int) {
+	status := statusOf(err)
+	return retryDelay(config, attempt, status, responseHeader(err), time.Now(), defaultRandom), status
 }
 
 // isPermanentTransportError reports a failure no retry can fix: a certificate the client
