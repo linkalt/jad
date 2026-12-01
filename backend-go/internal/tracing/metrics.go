@@ -69,6 +69,10 @@ type metricsRecorder struct {
 	durationBuckets []float64
 	tokenBuckets    []float64
 	series          map[string]*metricSeries
+	// maxToolLabels caps the distinct tool names of the tool metrics (0: no cap); seenTools
+	// are the names that kept their own label. Both are used under mu.
+	maxToolLabels int
+	seenTools     map[string]struct{}
 }
 
 // metricSeries is one instrument with one attribute set.
@@ -90,6 +94,43 @@ func newMetricsRecorder(settings sessionfs.MetricsSettings, now time.Time) *metr
 		durationBuckets: slices.Clone(settings.DurationBuckets),
 		tokenBuckets:    slices.Clone(settings.TokenBuckets),
 		series:          map[string]*metricSeries{},
+		maxToolLabels:   settings.MaxToolLabels,
+	}
+}
+
+// otherToolLabel is the gen_ai.tool.name of every tool past the cap.
+const otherToolLabel = "_other"
+
+// toolLabelLocked is the gen_ai.tool.name label of tool: its name while fewer than
+// maxToolLabels distinct names have been recorded (or the name is one of them), "_other"
+// after. An empty name is no label and takes no slot, and "_other" is already the
+// overflow label. Callers hold mu.
+func (m *metricsRecorder) toolLabelLocked(name string) string {
+	if name == "" || m.maxToolLabels <= 0 || name == otherToolLabel {
+		return name
+	}
+	if _, seen := m.seenTools[name]; seen {
+		return name
+	}
+	if len(m.seenTools) >= m.maxToolLabels {
+		return otherToolLabel
+	}
+	if m.seenTools == nil {
+		m.seenTools = map[string]struct{}{}
+	}
+	m.seenTools[name] = struct{}{}
+	return name
+}
+
+// recordTool records one finished tool call: its count by status and its duration, both
+// under the same, possibly capped, tool label.
+func (m *metricsRecorder) recordTool(name, status string, seconds float64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	label := m.toolLabelLocked(name)
+	m.seriesFor(metricToolCalls, metricKindSum, nil, "gen_ai.tool.name", label, "jad.tool.status", status).value++
+	if !math.IsNaN(seconds) && !math.IsInf(seconds, 0) {
+		m.observeLocked(metricToolDuration, m.durationBuckets, seconds, "gen_ai.tool.name", label)
 	}
 }
 
@@ -131,6 +172,11 @@ func (m *metricsRecorder) observe(name string, buckets []float64, value float64,
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.observeLocked(name, buckets, value, attributes...)
+}
+
+// observeLocked adds value, finite, to a histogram series. Callers hold mu.
+func (m *metricsRecorder) observeLocked(name string, buckets []float64, value float64, attributes ...string) {
 	series := m.seriesFor(name, metricKindHistogram, buckets, attributes...)
 	index := sort.SearchFloat64s(buckets, value)
 	series.counts[index]++
@@ -231,8 +277,7 @@ func recordToolCall(span trace.Span, output json.RawMessage, meta *tools.ToolMet
 	if err == nil {
 		status = toolCallStatus(output, meta)
 	}
-	wrapped.recorder.add(metricToolCalls, metricKindSum, 1, "gen_ai.tool.name", wrapped.tool, "jad.tool.status", status)
-	wrapped.recorder.observe(metricToolDuration, wrapped.recorder.durationBuckets, wrapped.seconds(), "gen_ai.tool.name", wrapped.tool)
+	wrapped.recorder.recordTool(wrapped.tool, status, wrapped.seconds())
 }
 
 // toolCallStatus is the status of a finished call: the tool's meta when it returned one,

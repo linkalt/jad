@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -294,5 +297,113 @@ func TestEndToolCallWithMetaStatus(t *testing.T) {
 				t.Fatalf("calls = %v, want single key %q", calls, wantKey)
 			}
 		})
+	}
+}
+
+// toolCallPoints records one call of each tool with the recorder installed and returns the
+// counts of jad.tool.calls and the counts of jad.tool.duration, by gen_ai.tool.name.
+func toolCallPoints(t *testing.T, maxToolLabels int, names ...string) (calls, durations map[string]string) {
+	t.Helper()
+	settings := sessionfs.DefaultMetricsSettings()
+	settings.MaxToolLabels = maxToolLabels
+	recorder := newMetricsRecorder(settings, time.Now())
+	restore := InstallMetrics(recorder)
+	defer restore()
+	for _, name := range names {
+		_, span := StartToolCall(context.Background(), json.RawMessage(`{"name":"`+name+`","call_id":"c"}`))
+		EndToolCall(span, json.RawMessage(`{"type":"function_call_output","call_id":"c","output":"ok"}`), nil)
+	}
+	request := recorder.snapshot("jad", time.Now())
+	calls, durations = map[string]string{}, map[string]string{}
+	for key, point := range pointsOf(t, request, metricToolCalls) {
+		calls[toolLabelOf(key)] = formatCount(point.(otlpNumberPoint).AsDouble)
+	}
+	for key, point := range pointsOf(t, request, metricToolDuration) {
+		durations[toolLabelOf(key)] = point.(otlpHistogramPoint).Count
+	}
+	return calls, durations
+}
+
+// toolLabelOf is the gen_ai.tool.name=<name> part of a point's attribute key, "" without one.
+func toolLabelOf(key string) string {
+	for _, part := range strings.Split(key, "\x00") {
+		if strings.HasPrefix(part, "gen_ai.tool.name=") {
+			return part
+		}
+	}
+	return ""
+}
+
+func formatCount(value float64) string { return strconv.FormatFloat(value, 'f', -1, 64) }
+
+func TestMetricsCapToolLabelsFoldsTheRestIntoOther(t *testing.T) {
+	// Tools a and b keep their label, however often they repeat; c and d fold into _other
+	// on the counts and on the durations alike. An empty name takes no slot (it has no
+	// label) and neither does a literal _other.
+	calls, durations := toolCallPoints(t, 2, "", "_other", "a", "b", "a", "c", "b", "d", "c", "")
+	wantCalls := map[string]string{"gen_ai.tool.name=a": "2", "gen_ai.tool.name=b": "2", "gen_ai.tool.name=_other": "4", "": "2"}
+	wantDurations := map[string]string{"gen_ai.tool.name=a": "2", "gen_ai.tool.name=b": "2", "gen_ai.tool.name=_other": "4", "": "2"}
+	if !reflect.DeepEqual(calls, wantCalls) {
+		t.Errorf("tool calls = %v, want %v", calls, wantCalls)
+	}
+	if !reflect.DeepEqual(durations, wantDurations) {
+		t.Errorf("tool durations = %v, want %v", durations, wantDurations)
+	}
+}
+
+func TestMetricsToolLabelsWithoutACapKeepEveryName(t *testing.T) {
+	names := make([]string, 300)
+	for index := range names {
+		names[index] = "tool" + strconv.Itoa(index)
+	}
+	for _, maxToolLabels := range []int{0, 300} {
+		calls, durations := toolCallPoints(t, maxToolLabels, names...)
+		if len(calls) != 300 || len(durations) != 300 || calls["gen_ai.tool.name=_other"] != "" {
+			t.Errorf("max %d: %d call series, %d duration series", maxToolLabels, len(calls), len(durations))
+		}
+	}
+	// One name over the cap folds.
+	calls, _ := toolCallPoints(t, 299, names...)
+	if len(calls) != 300 || calls["gen_ai.tool.name=_other"] != "1" {
+		t.Errorf("max 299: calls = %d series, other = %q", len(calls), calls["gen_ai.tool.name=_other"])
+	}
+}
+
+func TestMetricsRecordToolSkipsABrokenDuration(t *testing.T) {
+	recorder := newMetricsRecorder(sessionfs.DefaultMetricsSettings(), time.Now())
+	recorder.recordTool("a", "ok", math.NaN())
+	recorder.recordTool("a", "ok", math.Inf(1))
+	request := recorder.snapshot("jad", time.Now())
+	if len(pointsOf(t, request, metricToolDuration)) != 0 || len(pointsOf(t, request, metricToolCalls)) != 1 {
+		t.Fatalf("durations = %v, calls = %v", pointsOf(t, request, metricToolDuration), pointsOf(t, request, metricToolCalls))
+	}
+}
+
+func TestMetricsCapToolLabelsUnderConcurrency(t *testing.T) {
+	settings := sessionfs.DefaultMetricsSettings()
+	settings.MaxToolLabels = 5
+	recorder := newMetricsRecorder(settings, time.Now())
+	var group sync.WaitGroup
+	for worker := 0; worker < 8; worker++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for index := 0; index < 200; index++ {
+				recorder.recordTool("tool"+strconv.Itoa(index%20), "ok", 0.1)
+			}
+		}()
+	}
+	group.Wait()
+	request := recorder.snapshot("jad", time.Now())
+	calls := pointsOf(t, request, metricToolCalls)
+	var total float64
+	for _, point := range calls {
+		total += point.(otlpNumberPoint).AsDouble
+	}
+	if len(calls) != 6 || total != 1600 || calls["gen_ai.tool.name=_other\x00jad.tool.status=ok\x00"] == nil || len(recorder.seenTools) != 5 {
+		t.Fatalf("calls = %d series, total %v, seen %d", len(calls), total, len(recorder.seenTools))
+	}
+	if durations := pointsOf(t, request, metricToolDuration); len(durations) != 6 {
+		t.Fatalf("duration series = %d", len(durations))
 	}
 }

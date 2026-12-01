@@ -15,6 +15,7 @@ import (
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/tools"
 	"jad/backend-go/internal/tools/native"
+	"jad/backend-go/internal/tracing"
 	"jad/backend-go/internal/transcript"
 )
 
@@ -151,8 +152,15 @@ func (r *Resolver) StartRun(ctx context.Context, spec RunSpec) (*RunHandle, erro
 // and covers what the child writes, and at every depth: the tool judges a child that may nest by
 // the agents it can reach, so the call at the top takes it for a grandchild's writes too. It
 // compacts its own transcript when the agent's trigger is reached.
-func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, error) {
+func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (outcome RunResult, err error) {
 	base, agent := spec.Template.Base, spec.Template.Agent
+	// The child is a run of its own in the run metrics and spans (source "subagent"), under the
+	// calling session's reference. The span ends after every other step of the child, a
+	// refusal before it starts and a panic included, with the status the child ended in.
+	reference, _, _ := strings.Cut(spec.Execution.SessionKey, "\x00")
+	ctx, runSpan := tracing.StartRun(ctx, reference, agent.Name, spec.CallID, subagentRunSource)
+	finished := false
+	defer func() { tracing.EndRun(runSpan, ephemeralRunStatus(finished, err), err) }()
 	config, err := childConfig(spec.Template)
 	if err != nil {
 		return RunResult{}, err
@@ -241,8 +249,7 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 	// memory, for as long as the run goes; the transcript is written as it always is.
 	live, endLive := liveSubagentSteps.register(config.NativeSubagent.StorageDir, spec.CallID, defaultSubagentSnapshotLimits.steps)
 	defer endLive()
-	// reference is the calling session's, which the child's overflow compactions are logged under.
-	reference, _, _ := strings.Cut(spec.Execution.SessionKey, "\x00")
+	// reference, the calling session's, is what the child's overflow compactions are logged under.
 	result, runErr := runner.Run(ctx, spec.Input, session.RunOptions{
 		Metadata:             &preferences,
 		InputMeta:            transcript.InputMeta{Settings: childRequestedSettings(base, agent, catalogIDs)},
@@ -280,7 +287,7 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 			}
 		},
 	})
-	outcome := RunResult{Rounds: int(rounds.Load()), Tokens: tokens.Load()}
+	outcome = RunResult{Rounds: int(rounds.Load()), Tokens: tokens.Load()}
 	if runErr != nil {
 		outcome.Text, _ = lastText.Load().(string)
 	} else {
@@ -294,5 +301,22 @@ func (r *Resolver) runEphemeral(ctx context.Context, spec RunSpec) (RunResult, e
 		}
 	}
 	r.subagentStopHook(ctx, spec, outcome, runErr, onReport)
+	finished = true
 	return outcome, runErr
+}
+
+// subagentRunSource is the jad.run.source of a sub-agent's run in the metrics and spans.
+const subagentRunSource = "subagent"
+
+// ephemeralRunStatus is the jad.run.status of a sub-agent run: completed when it ran to its
+// end without an error, aborted when it was cut off (the caller's stop or its timeout), failed
+// for any other error and for a run that did not return (a panic).
+func ephemeralRunStatus(finished bool, err error) string {
+	switch {
+	case finished && err == nil:
+		return "completed"
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return "aborted"
+	}
+	return "failed"
 }

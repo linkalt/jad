@@ -17,10 +17,15 @@ const (
 	minMetricsExportIntervalMS     = 1_000
 	maxMetricsExportIntervalMS     = 60 * 60 * 1000
 	maxMetricsBuckets              = 64
+
+	// DefaultMetricsMaxToolLabels is how many distinct gen_ai.tool.name values the metrics keep
+	// before the rest fold into "_other"; MaxMetricsMaxToolLabels is the largest accepted.
+	DefaultMetricsMaxToolLabels = 128
+	MaxMetricsMaxToolLabels     = 10_000
 )
 
 var (
-	metricsKeys = []string{"enabled", "endpoint", "service_name", "export_interval_ms", "export_timeout_ms", "duration_buckets_s", "token_buckets"}
+	metricsKeys = []string{"enabled", "endpoint", "service_name", "export_interval_ms", "export_timeout_ms", "duration_buckets_s", "token_buckets", "max_tool_labels"}
 	// The bucket boundaries the OpenTelemetry GenAI conventions advise for
 	// gen_ai.client.operation.duration and gen_ai.client.token.usage.
 	defaultMetricsDurationBuckets = []float64{0.01, 0.02, 0.04, 0.08, 0.16, 0.32, 0.64, 1.28, 2.56, 5.12, 10.24, 20.48, 40.96, 81.92}
@@ -44,6 +49,11 @@ type MetricsSettings struct {
 	// seconds and tokens, increasing.
 	DurationBuckets []float64
 	TokenBuckets    []float64
+	// MaxToolLabels caps the distinct gen_ai.tool.name values of jad.tool.calls and
+	// jad.tool.duration (MCP and tool_smith names would otherwise grow the series without
+	// bound): the first ones keep their name, later ones count as "_other". 0 is no cap.
+	// Trace spans keep every name.
+	MaxToolLabels int
 }
 
 // DefaultMetricsSettings is server.metrics when it is absent: off.
@@ -54,6 +64,7 @@ func DefaultMetricsSettings() MetricsSettings {
 		ExportTimeoutMS:  DefaultMetricsExportTimeoutMS,
 		DurationBuckets:  slices.Clone(defaultMetricsDurationBuckets),
 		TokenBuckets:     slices.Clone(defaultMetricsTokenBuckets),
+		MaxToolLabels:    DefaultMetricsMaxToolLabels,
 	}
 }
 
@@ -113,6 +124,13 @@ func normalizeMetrics(raw json.RawMessage, path string) (MetricsSettings, error)
 			return MetricsSettings{}, fmt.Errorf("%s: server.metrics.%s must be an integer between %d and %d", path, field.name, field.min, field.max)
 		}
 		*field.target = parsed
+	}
+	if value, ok := fields["max_tool_labels"]; ok && string(value) != "null" {
+		parsed, valid := configSafeInteger(value)
+		if !valid || parsed < 0 || parsed > MaxMetricsMaxToolLabels {
+			return MetricsSettings{}, fmt.Errorf("%s: server.metrics.max_tool_labels must be an integer between 0 and %d", path, MaxMetricsMaxToolLabels)
+		}
+		settings.MaxToolLabels = int(parsed)
 	}
 	for _, field := range []struct {
 		name   string
