@@ -36,12 +36,28 @@ const callerKeyProbe = `echo "C=[$CALLER_PROVIDER_KEY] F=[$FIXTURE_KEY] S=[$SPAR
 // sub-agent finder and the hooks of hooks. dev/coder has profile_message.
 func callerKeyFixture(t *testing.T, settings map[string]any) *layoutFixture {
 	t.Helper()
+	return callerKeyFixtureEnv(t, settings, nil)
+}
+
+// callerKeyConfigure sets CALLER_PROVIDER_KEY in the loaded environment, then the variables of
+// extra, which may replace it: the keys a model's provider call reads.
+func callerKeyConfigure(extra map[string]string) func(*Config) {
+	return func(config *Config) {
+		config.Environment["CALLER_PROVIDER_KEY"] = "caller-provider-key"
+		for name, value := range extra {
+			config.Environment[name] = value
+		}
+	}
+}
+
+// callerKeyFixtureEnv is callerKeyFixture with more loaded environment (extra, see
+// callerKeyConfigure): a test that runs openai/spare needs SPARE_PROVIDER_KEY set.
+func callerKeyFixtureEnv(t *testing.T, settings map[string]any, extra map[string]string) *layoutFixture {
+	t.Helper()
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is not installed")
 	}
-	f := newLayoutFixtureWithBudget(t, nil, nil, func(config *Config) {
-		config.Environment["CALLER_PROVIDER_KEY"] = "caller-provider-key"
-	})
+	f := newLayoutFixtureWithBudget(t, nil, nil, callerKeyConfigure(extra))
 	var large map[string]any
 	data, err := os.ReadFile(filepath.Join(f.global, "models", "openai", "large.json"))
 	if err != nil || json.Unmarshal(data, &large) != nil {
