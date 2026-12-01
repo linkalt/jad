@@ -109,10 +109,7 @@ func loadLayoutSessionSettings(location Location, layout Layout, requestedProfil
 	if err != nil {
 		return SessionConfig{}, err
 	}
-	if config.NativeLoadTool != nil && len(built.loadToolDerived) > 0 {
-		config.NativeLoadTool.ToolsetLazy = built.loadToolDerived
-		config.NativeLoadTool.ToolsetLazySources = built.loadToolDerivedSources
-	}
+	built.attachDerivedLazy(&config)
 	if err := layout.checkPrivateDocuments(entry.ID(), entry.Path, config); err != nil {
 		return SessionConfig{}, err
 	}
@@ -321,15 +318,18 @@ func (c *layoutCompose) loadAgentToolsets(config *SessionConfig, selected catalo
 			var derived SessionConfig
 			if derived, err = loadSessionSettingsFrom(c.location, setting, c.sessionPath, c.location.Root.pathBase(), c.keys[selected.ID()], ""); err == nil && derived.NativeProfileMessage != nil {
 				err = configError("%s: tools.native.profile_message is not allowed in a toolset used by an agent (toolset %s); a sub-agent cannot message a profile", c.sessionPath, strings.Join(agent.Toolset, ", "))
-			} else if err == nil && derived.NativeLoadTool != nil && len(derived.NativeLoadTool.Toolset) > 0 {
-				err = configError("%s: tools.native.load_tool.toolset lists %d toolset(s) in a toolset used by an agent (toolset %s), but a sub-agent uses the lazy tools of the profile that owns it: remove toolset from this toolset's load_tool, or name another toolset for the agent", c.sessionPath, len(derived.NativeLoadTool.Toolset), strings.Join(agent.Toolset, ", "))
 			} else if err == nil {
+				// A load_tool of this toolset that lists payload toolsets is the agent's own: its lazy
+				// entries and their sources are those of this composition (T-106).
+				c.attachDerivedLazy(&derived)
 				derived.NativeSubagent = nil
 				// Copy the owner's allow/deny (ProfileTools), not the agent toolset's. The
 				// owner's lazy tools (the entries derived from its load_tool toolsets) are supplied
 				// separately by the catalog builder (config.LazyTools()), so children share the
 				// owner's lazy set and tool_smith visibility follows the owner's allow/deny and
-				// those lazy tools.
+				// those lazy tools. A toolset whose load_tool lists payload toolsets keeps its own
+				// entries (attached above) and owns its lazy tools instead; its agents get a load_tool
+				// of their own and the owner's allow stays off that path (T-106, DECISIONS).
 				derived.ProfileTools = config.ProfileTools
 				if derived.Sandbox != nil && config.Sandbox != nil {
 					derived.Sandbox.ReadOnlyPaths = config.Sandbox.ReadOnlyPaths
@@ -748,7 +748,7 @@ func (c *layoutCompose) compose(selected catalog.Entry, toolsets []string) (map[
 		}
 	}
 	if len(toolsets) > 0 {
-		if err := c.addToolsets(setting, toolsets, selected.Path, defaultEnvFile, owner, owner != ""); err != nil {
+		if err := c.addToolsets(setting, toolsets, selected.Path, defaultEnvFile, owner); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -969,6 +969,19 @@ type listedSelection struct {
 	pattern bool
 }
 
+// attachDerivedLazy copies the lazy entries of the composition just made, and the toolsets that
+// declared them, into the load_tool settings of config, the session loaded from that composition:
+// the owner's, or an agent toolset's (its own entries, T-106). The copies are the config's own, so
+// the next composition (which starts from empty entries) and the owner's snapshot never share them.
+// It is the only writer of ToolsetLazy and ToolsetLazySources.
+func (c *layoutCompose) attachDerivedLazy(config *SessionConfig) {
+	if config.NativeLoadTool == nil || len(c.loadToolDerived) == 0 {
+		return
+	}
+	config.NativeLoadTool.ToolsetLazy = slices.Clone(c.loadToolDerived)
+	config.NativeLoadTool.ToolsetLazySources = maps.Clone(c.loadToolDerivedSources)
+}
+
 func (c *layoutCompose) noteDerivedLazy(entry, toolsetID string) {
 	if slices.Contains(c.loadToolDerived, entry) {
 		return
@@ -985,16 +998,23 @@ func (c *layoutCompose) noteDerivedLazy(entry, toolsetID string) {
 // (selectToolsets, T-013), whose matches come in catalog order; a file is loaded once, at its
 // first position, and the first listed wins a clash. owner is the profile whose own toolsets
 // (profile:<id>) the list may name, composed with their bases (phase 3c.3); "" for a list that
-// names shared toolsets only. When expandLoadTool is true, tools.native.load_tool.toolset from
-// the first toolset carrying native.load_tool is resolved and appended after the profile's
-// toolsets; a file both lists select goes to the list that names it by ID, and is refused when
-// both name it by ID or both only match it by a pattern (T-013 D5).
-func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []string, profilePath string, defaultEnvFile json.RawMessage, owner string, expandLoadTool bool) error {
+// names shared toolsets only, an agent's. Whichever list it is, tools.native.load_tool.toolset
+// from the first toolset carrying native.load_tool is resolved and appended after the list's
+// toolsets (T-106: a shared toolset that carries load_tool with a payload list works for an
+// agent as it does for a profile; the owner only decides which toolsets the list may name); a
+// file both lists select goes to the list that names it by ID, and is refused when both name it
+// by ID or both only match it by a pattern (T-013 D5).
+func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []string, profilePath string, defaultEnvFile json.RawMessage, owner string) error {
 	c.loadToolDerived = nil
 	c.loadToolDerivedSources = nil
 	own, err := c.layout.profileToolsets(c.scans, owner)
 	if err != nil {
 		return configError("%s: %v", profilePath, err)
+	}
+	// list names the list being composed in a refusal: a profile's, or an agent's (owner "").
+	list := "the profile's toolset list"
+	if owner == "" {
+		list = "the agent's toolset list"
 	}
 	c.warnSkipped(own.shared)
 	for _, note := range own.notes {
@@ -1052,76 +1072,74 @@ func (c *layoutCompose) addToolsets(setting map[string]json.RawMessage, ids []st
 			}
 		}
 	}
-	if expandLoadTool {
-		// moved are files the profile list selects only by patterns and load_tool names by
-		// ID: load_tool takes them (D5).
-		moved := map[string]bool{}
-		for _, item := range loaded {
-			raw, hasLoadTool := item.toolset.Native[LoadToolName]
-			if !hasLoadTool {
-				continue
+	// moved are files the profile list selects only by patterns and load_tool names by
+	// ID: load_tool takes them (D5).
+	moved := map[string]bool{}
+	for _, item := range loaded {
+		raw, hasLoadTool := item.toolset.Native[LoadToolName]
+		if !hasLoadTool {
+			continue
+		}
+		extraIDs, err := loadToolToolsetIDs(raw, item.path)
+		if err != nil {
+			return wrapOwn(err)
+		}
+		taken := map[string]bool{}
+		for index, ref := range extraIDs {
+			if slices.Contains(ids, ref) {
+				return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d] %q is already in %s (via %s); list it in one place", profilePath, index, ref, list, item.id))
 			}
-			extraIDs, err := loadToolToolsetIDs(raw, item.path)
+			selected, pattern, err := selectToolsets(own.catalog, ref)
 			if err != nil {
-				return wrapOwn(err)
+				return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d]: %v", profilePath, index, err))
 			}
-			taken := map[string]bool{}
-			for index, ref := range extraIDs {
-				if slices.Contains(ids, ref) {
-					return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d] %q is already in the profile's toolset list (via %s); list it in one place", profilePath, index, ref, item.id))
+			for _, pick := range selected {
+				path := pick.entry.Path
+				if taken[path] {
+					continue // D3
 				}
-				selected, pattern, err := selectToolsets(own.catalog, ref)
+				if mine, inProfile := listed[path]; inProfile {
+					switch {
+					case !mine.pattern && !pattern:
+						return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d] %q is already in %s (via %s); list it in one place", profilePath, index, ref, list, item.id))
+					case !mine.pattern:
+						continue // D5: the profile names it, a load_tool pattern does not take it.
+					case pattern:
+						return wrapOwn(configError("%s: toolset %s is matched by both lists, toolset[%d] %q and tools.native.load_tool.toolset[%d] %q (in %s); name it explicitly in one", profilePath, pick.id, mine.index, mine.ref, index, ref, item.id))
+					}
+				}
+				c.scans.noteFile(path)
+				toolset, err := own.toolset(path)
+				if err != nil && own.own(path) {
+					return keepOwnToolsetMark(err, configError("%s: tools.native.load_tool.toolset[%d] %s: %v", profilePath, index, pick.id, err))
+				}
 				if err != nil {
-					return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d]: %v", profilePath, index, err))
+					return wrapOwn(err)
 				}
-				for _, pick := range selected {
-					path := pick.entry.Path
-					if taken[path] {
-						continue // D3
-					}
-					if mine, inProfile := listed[path]; inProfile {
-						switch {
-						case !mine.pattern && !pattern:
-							return wrapOwn(configError("%s: tools.native.load_tool.toolset[%d] %q is already in the profile's toolset list (via %s); list it in one place", profilePath, index, ref, item.id))
-						case !mine.pattern:
-							continue // D5: the profile names it, a load_tool pattern does not take it.
-						case pattern:
-							return wrapOwn(configError("%s: toolset %s is matched by both lists, toolset[%d] %q and tools.native.load_tool.toolset[%d] %q (in %s); name it explicitly in one", profilePath, pick.id, mine.index, mine.ref, index, ref, item.id))
-						}
-					}
-					c.scans.noteFile(path)
-					toolset, err := own.toolset(path)
-					if err != nil && own.own(path) {
-						return keepOwnToolsetMark(err, configError("%s: tools.native.load_tool.toolset[%d] %s: %v", profilePath, index, pick.id, err))
-					}
-					if err != nil {
-						return wrapOwn(err)
-					}
-					anyOwn = anyOwn || own.own(path)
-					source := fmt.Sprintf("in %s tools.native.load_tool.toolset[%d]", item.id, index)
-					if pattern {
-						source = fmt.Sprintf("matched by tools.native.load_tool.toolset[%d] %q in %s", index, ref, item.id)
-					}
-					if len(toolset.Native) > 0 {
-						return wrapOwn(configError("%s: toolset %s (%s) cannot set native tools: native tools are never lazy", profilePath, pick.id, source))
-					}
-					if len(toolset.Hooks) > 0 {
-						return wrapOwn(configError("%s: toolset %s (%s) cannot set hooks: hooks are session-wide", profilePath, pick.id, source))
-					}
-					if _, inProfile := listed[path]; inProfile {
-						moved[path] = true
-					}
-					taken[path] = true
-					loaded = append(loaded, loadedToolset{id: pick.id, path: path, toolset: toolset, fromLoadTool: true})
+				anyOwn = anyOwn || own.own(path)
+				source := fmt.Sprintf("in %s tools.native.load_tool.toolset[%d]", item.id, index)
+				if pattern {
+					source = fmt.Sprintf("matched by tools.native.load_tool.toolset[%d] %q in %s", index, ref, item.id)
 				}
+				if len(toolset.Native) > 0 {
+					return wrapOwn(configError("%s: toolset %s (%s) cannot set native tools: native tools are never lazy", profilePath, pick.id, source))
+				}
+				if len(toolset.Hooks) > 0 {
+					return wrapOwn(configError("%s: toolset %s (%s) cannot set hooks: hooks are session-wide", profilePath, pick.id, source))
+				}
+				if _, inProfile := listed[path]; inProfile {
+					moved[path] = true
+				}
+				taken[path] = true
+				loaded = append(loaded, loadedToolset{id: pick.id, path: path, toolset: toolset, fromLoadTool: true})
 			}
-			break
 		}
-		if len(moved) > 0 {
-			loaded = slices.DeleteFunc(loaded, func(item loadedToolset) bool {
-				return !item.fromLoadTool && moved[item.path]
-			})
-		}
+		break
+	}
+	if len(moved) > 0 {
+		loaded = slices.DeleteFunc(loaded, func(item loadedToolset) bool {
+			return !item.fromLoadTool && moved[item.path]
+		})
 	}
 	err = c.applyToolsets(setting, loaded, defaultEnvFile)
 	c.toolsetFiles = toolsetFiles(loaded)

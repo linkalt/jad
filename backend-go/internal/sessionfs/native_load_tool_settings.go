@@ -16,7 +16,7 @@ var nativeLoadToolRetiredKeys = []string{"lazy"}
 
 // loadToolLazyRetiredHint says where the lazy tools come from now; the retirement refusals of
 // the toolset, the settings and a profile's tools block end with it.
-const loadToolLazyRetiredHint = "lazy tools now come only from payload toolsets: remove the key, declare the tools in a toolset file that has only extension tools and MCP servers, and list the ID of that toolset (not the tool names) in tools.native.load_tool.toolset of the shared toolset that carries load_tool for the profile; a sub-agent uses the lazy tools of the profile that owns it"
+const loadToolLazyRetiredHint = "lazy tools now come only from payload toolsets: remove the key, declare the tools in a toolset file that has only extension tools and MCP servers, and list the ID of that toolset (not the tool names) in tools.native.load_tool.toolset of the shared toolset that carries load_tool, whether the profile selects it or a sub-agent names it; a sub-agent whose toolset has no such list uses the lazy tools of the profile that owns it"
 
 // rejectRetiredLoadToolKeys is the config error for a retired key of the load_tool object raw,
 // where naming its source; nil when it has none. Only the presence of a member counts: the

@@ -463,8 +463,13 @@ and to an agent toolset. This is a config-time refusal, unlike the *call* argume
 `load_tool`, where unknown keys (including `lazy`) are ignored. A payload reached through
 `load_tool.toolset` is refused for any `native` member (native tools are never lazy), so a
 payload that still carries `native.load_tool.lazy` fails with that general message rather than
-the specific retired-key hint. A profile's own toolset override and an agent cannot carry
-`load_tool.toolset` or the retired key; a sub-agent uses the lazy tools of its owning profile.
+the specific retired-key hint. A profile's own toolset override cannot carry `load_tool.toolset`
+or the retired key, and neither can an agent's toolset carry the retired key. A shared toolset an
+agent names may carry `load_tool.toolset` (T-106): its payload is that agent's own lazy set, reached
+only through the agent's own `load_tool`, composed like a profile's list but looked up among shared
+toolsets only, under the profile's `tools.deny` and the agent's own `tools` key (not the owner's
+`load_tool` or `tools.allow`). An agent whose toolset has no such list uses the lazy tools of its
+owning profile, as before.
 
 There is no automatic migration of per-tool MCP lists. A payload that declares an MCP server
 selects the server; which of its tools the model sees is still governed by the profile's existing

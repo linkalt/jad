@@ -515,11 +515,12 @@ func TestOwnToolsetTunesLoadToolBoundsButNotItsList(t *testing.T) {
 	}
 }
 
-// A toolset used by an agent follows the owner: the retired lazy key in its load_tool is refused by
-// name (any value, through the agent's own composition), its toolset list is refused (the children
-// use the owner's lazy tools, so it would do nothing), an agent toolset with no load_tool loads while
-// the owner has lazy tools, and the derived config carries the owner's tools view wholesale.
-func TestAgentToolsetFollowsTheOwnersLazyList(t *testing.T) {
+// A toolset used by an agent with no payload list of its own follows the owner: the retired lazy key
+// in its load_tool is refused by name (any value, through the agent's own composition), an empty
+// toolset list is no list, an agent toolset with no load_tool loads while the owner has lazy tools,
+// and the derived config carries the owner's tools view wholesale. A toolset whose load_tool does
+// list payload toolsets owns its lazy tools instead (TestAgentToolsetLoadToolPayloadIsTheAgentsOwn).
+func TestAgentToolsetWithoutAPayloadListFollowsTheOwnersLazyList(t *testing.T) {
 	spec := func() layouttest.Spec {
 		spec := toolsetSpec(map[string]any{"toolset": "extra/search"})
 		spec.Native["load_tool"] = map[string]any{"toolset": []any{"extra/payload"}, "lazy_summary_bytes": 77, "lazy_load_max": 7}
@@ -532,22 +533,9 @@ func TestAgentToolsetFollowsTheOwnersLazyList(t *testing.T) {
 	}
 	for _, value := range []string{`["web_search"]`, `[]`, `null`} {
 		_, err := loadToolsetSession(t, spec(), files(`{"extension":{"read_image":{}},"native":{"load_tool":{"lazy":`+value+`}}}`))
-		if err == nil || !strings.Contains(err.Error(), "agent finder uses toolset extra/search") || !strings.Contains(err.Error(), "toolset extra/search: tools.native.load_tool.lazy was removed") || !strings.Contains(err.Error(), "a sub-agent uses the lazy tools of the profile that owns it") {
+		if err == nil || !strings.Contains(err.Error(), "agent finder uses toolset extra/search") || !strings.Contains(err.Error(), "toolset extra/search: tools.native.load_tool.lazy was removed") || !strings.Contains(err.Error(), "a sub-agent whose toolset has no such list uses the lazy tools of the profile that owns it") {
 			t.Fatalf("lazy %s in an agent toolset: %v, want the retired key refused naming the agent and the toolset", value, err)
 		}
-	}
-	_, err := loadToolsetSession(t, spec(), map[string]string{
-		"extra/payload": `{"extension":{"decide_systemone":{}}}`,
-		"extra/ext":     `{"extension":{"web_search":{}}}`,
-		"extra/search":  `{"extension":{"read_image":{}},"native":{"load_tool":{"toolset":["extra/ext"]}}}`,
-	})
-	if err == nil || !strings.Contains(err.Error(), "agent finder uses toolset extra/search") || !strings.Contains(err.Error(), "tools.native.load_tool.toolset lists 1 toolset(s)") || !strings.Contains(err.Error(), "uses the lazy tools of the profile that owns it") {
-		t.Fatalf("toolset in an agent toolset: %v, want the refusal naming the agent, the toolset and the rule", err)
-	}
-	// An agent toolset referencing even an unknown load_tool.toolset is refused by the agent rule, not lookup.
-	_, err = loadToolsetSession(t, spec(), files(`{"extension":{"read_image":{}},"native":{"load_tool":{"toolset":["extra/nonexistent"]}}}`))
-	if err == nil || !strings.Contains(err.Error(), "agent finder uses toolset extra/search") || !strings.Contains(err.Error(), "tools.native.load_tool.toolset lists 1 toolset(s)") {
-		t.Fatalf("unknown toolset in an agent toolset: %v, want the agent rule refusal", err)
 	}
 	// An empty toolset list and the tuning keys are not a list.
 	if _, err := loadToolsetSession(t, spec(), files(`{"extension":{"read_image":{}},"native":{"load_tool":{"toolset":[]}}}`)); err != nil {

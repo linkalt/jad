@@ -57,7 +57,7 @@ func normalizeProfileTools(raw json.RawMessage, profilePath string) (ProfileTool
 			if containsString(nativeLoadToolRetiredKeys, key) {
 				return ProfileToolSettings{}, configError("%s.tools.%s is not a key of a tools block any more, and tools.native.load_tool.%s was removed; %s", profilePath, key, key, loadToolLazyRetiredHint)
 			}
-			return ProfileToolSettings{}, configError("%s.tools.%s is not a key of a tools block any more: it belongs to the load_tool tool, so remove it here and set tools.native.load_tool.%s in a toolset file the profile names ({\"native\": {\"load_tool\": {\"%s\": ...}}}); a sub-agent uses the lazy tools of the profile that owns it", profilePath, key, key, key)
+			return ProfileToolSettings{}, configError("%s.tools.%s is not a key of a tools block any more: it belongs to the load_tool tool, so remove it here and set tools.native.load_tool.%s in a toolset file the profile names ({\"native\": {\"load_tool\": {\"%s\": ...}}}); a toolset a sub-agent names may carry its own, and a sub-agent whose toolset has none uses the lazy tools of the profile that owns it", profilePath, key, key, key)
 		}
 	}
 	for key := range fields {

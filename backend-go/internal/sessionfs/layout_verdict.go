@@ -296,7 +296,7 @@ func checkToolsetComposition(layout Layout, session layoutSessionFile, sessionPa
 	}
 	setting := mergeSettings(mergeSettings(layout.Defaults, mergeSettings(nil, session.Settings)), file.Settings)
 	scratch := &layoutCompose{layout: layout, sessionPath: sessionPath, scans: scans}
-	return scratch.addToolsets(setting, file.Toolset, profilePath, setting["env_file"], profileID, true)
+	return scratch.addToolsets(setting, file.Toolset, profilePath, setting["env_file"], profileID)
 }
 
 // bad returns the error of a listed model whose file fails the model rules.
