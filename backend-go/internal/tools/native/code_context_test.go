@@ -724,11 +724,23 @@ func TestCodeContextUpdateWithoutItemsIsRefusedBeforeAnyWrite(t *testing.T) {
 	if len(before) == 0 {
 		t.Fatal("the fixture task was not stored")
 	}
+	// items omitted: the action's own error, naming update and items.
 	for _, arguments := range []string{
 		`{"action":"update","ids":[1],"task":"T-107"}`,
 		`{"action":"update","id":1,"task":"T-107"}`,
 		`{"action":"update","ids":[1],"task":"T-107","task_description":"must not be applied"}`,
 		`{"action":"update","ids":[1],"task":"T-107","unknown_key":true}`,
+	} {
+		got := f.call(arguments)
+		if code, msg := v2Error(t, got); code != "missing_fields" || !strings.Contains(msg, "update needs items") {
+			t.Errorf("%s answered code %q, msg %q, want missing_fields and \"update needs items\":\n%s", arguments, code, msg, got)
+		}
+		if !reflect.DeepEqual(ccStorageFiles(t, storage), before) {
+			t.Errorf("%s changed the stored task", arguments)
+		}
+	}
+	// items given empty: refused too (the code is not pinned here), and nothing is written.
+	for _, arguments := range []string{
 		`{"action":"update","ids":[1],"task":"T-107","items":[]}`,
 		`{"action":"update","task":"T-107","task_description":"must not be applied","items":[]}`,
 	} {
@@ -736,17 +748,9 @@ func TestCodeContextUpdateWithoutItemsIsRefusedBeforeAnyWrite(t *testing.T) {
 		if ccCode(t, got) == "" {
 			t.Errorf("%s was accepted:\n%s", arguments, got)
 		}
-		if !strings.Contains(got, "update") && !strings.Contains(got, "items") {
-			t.Errorf("%s: the refusal does not name update and items:\n%s", arguments, got)
-		}
 		if !reflect.DeepEqual(ccStorageFiles(t, storage), before) {
 			t.Errorf("%s changed the stored task", arguments)
 		}
-	}
-	// The error is the action's own, and names both.
-	got := f.call(`{"action":"update","ids":[1],"task":"T-107"}`)
-	if ccCode(t, got) != "missing_fields" || !strings.Contains(got, "update needs items") {
-		t.Errorf("update without items answered:\n%s", got)
 	}
 	// Still valid: a task description alone, and an explicit item for the entry.
 	if got := f.call(`{"action":"update","task":"T-107","task_description":"kept"}`); ccCode(t, got) != "" {
