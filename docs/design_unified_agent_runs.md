@@ -460,22 +460,41 @@ goldens except where an R6 decision recorded it.
   caller on the old version.
 - **Output:** golden `messages.jsonl` and identical tool definitions before and after.
 
-*Status (T-007, 2026-11-11):* present except where noted.
+*Status (T-007, 2026-11-11; the remote, bwrap and compatibility gaps closed by T-104, AGENT-03):*
+present.
 
 - **Nesting matrix:** all four local pairs, and depth at 1, 2 and the cap (`run_baseline_golden_test.go`,
-  `run_mixed_depth_test.go`, `run_profile_depth_test.go`). Through a remote hop, only
-  ephemeral→remote ephemeral at app level (`TestRunBaselineMixedChainThroughARemoteSubagent`) and
-  the remote `profile_message` hop at native level. Not every pair at every depth through a remote
-  hop.
+  `run_mixed_depth_test.go`, `run_profile_depth_test.go`). Through a remote hop,
+  `TestRemoteNestingMatrixRunsEveryPairOfKindsThroughRemoteHops` (`run_remote_matrix_test.go`) runs
+  each of the four pairs over 1, 2 and 3 remote hops (3 is the hop limit of the test server) and
+  over 4, whose last call is refused `remote_hop_limit` before its target runs. A server calls
+  itself through two remote bindings, so every hop is a real request with its own token and hop
+  count. A chain of more than one hop alternates the kinds (the pair `ephemeral`→`persistent` is
+  ephemeral, persistent, ephemeral, ...), so the other pair is met at the second hop. The leaf's
+  answer must come back through every hop. The earlier
+  `TestRunBaselineMixedChainThroughARemoteSubagent` keeps the golden of the mixed chain.
 - **Cascades, cycles, fail fast, concurrency:** present (the R5c lineage tests, the mixed-chain
   cycle goldens, `TestMixedChainSubagentOfATargetFailsFastWhenItsCallerHoldsTheSlot`,
   `TestSandboxChoiceCatalogsAreBuiltOnce` for concurrent calls of one agent, and
   `TestProfileMessageConcurrentArrivalsQueueInOrderWithoutARace`).
 - **Narrowing:** U3 and sandbox narrowing are tested, and the isolation tests run with bwrap where
-  present. Not every level of a chain is checked with real bwrap.
+  present. `TestRealBwrapNarrowsTheSandboxAtEveryLevelOfAMixedChain` (`run_bwrap_chain_test.go`)
+  runs a profile, its sub-agent, a `profile_message` target and that target's sub-agent, each
+  under real bwrap with a narrower choice than the one above it, and checks by the files written
+  which of three directories and one named by no template each level could write.
+  `TestRealBwrapTargetWithoutAChoiceKeepsTheCallersSandboxAtEveryLevel` is the same chain with no
+  choice on the message, so the target takes its caller's sandbox and passes it on. Both skip only
+  where bwrap cannot run.
 - **Compatibility:** `agent.json` loading is pinned (`agent_definitions.txt`), and resume is
-  pinned through the fingerprint goldens. There is no recorded pre-R3 manifest fixture and no
-  remote caller on an older version.
+  pinned through the fingerprint goldens. A resume of a run recorded before R3 is tested with a
+  hand-written manifest that holds none of the later keys
+  (`TestPreR3RunIsRecoveredAndResumedByItsOwner`, `TestPreR3RunIsUnknownToAnotherOwnerAndToARemoteCaller`,
+  `TestPreR3RunThatWasRunningIsLostAndNotResumable` in `subagent_pre_r3_resume_test.go`). A remote
+  caller on the first API, with no hop header, tags or resume, is tested against a real remote
+  server (`TestOlderRemoteCallerStartsAndReadsMessageAndSubagentRuns`,
+  `TestOlderRemoteCallerStopsARunningSubagent`, `TestOlderRemoteCallerBoundariesAreUnchanged` in
+  `remote_older_caller_test.go`). Not tested: a manifest of an R3 or R4 server in the middle of
+  the range, and a caller older than the first API.
 
 ## 7. Risks
 
