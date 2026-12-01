@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,12 +57,19 @@ func newRemoteSubagentFixture(t *testing.T, grant string, mutate func(*sessionfs
 
 func newRemoteSubagentFixtureOn(t *testing.T, p *peer, mutate func(*sessionfs.NativeSubagentSettings)) *remoteSubagentFixture {
 	t.Helper()
-	hub := remote.NewHub(func(name string) string {
+	return newRemoteSubagentFixtureOnHub(t, p, remote.ServerIdentity{}, mutate)
+}
+
+// newRemoteSubagentFixtureOnHub is newRemoteSubagentFixtureOn with a hub whose own identity is self
+// (empty: no identity, as every other fixture).
+func newRemoteSubagentFixtureOnHub(t *testing.T, p *peer, self remote.ServerIdentity, mutate func(*sessionfs.NativeSubagentSettings)) *remoteSubagentFixture {
+	t.Helper()
+	hub := remote.NewHubWithOptions(remote.HubOptions{Identity: self, Environment: func(name string) string {
 		if name == "JAD_REMOTE_PEER" {
 			return remoteSecret
 		}
 		return ""
-	})
+	}})
 	t.Cleanup(hub.Close)
 	// The peer is a loopback test server, which the tool would treat as this machine's (remoteOnThisHost)
 	// and so never hand off. These tests exercise remotes of other machines, so the peer is placed on
@@ -703,5 +712,133 @@ func TestRemoteAsyncRunGivesItsCapSlotBackBeforeItsHandleCompletes(t *testing.T)
 	done.letGo()
 	if waited := f.asyncCall(t, map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("10000")}); !strings.Contains(waited, "found it") {
 		t.Fatalf("wait:\n%s", waited)
+	}
+}
+
+// localIdentity is the identity of the server the identity fixtures run in.
+var localIdentity = remote.ServerIdentity{ServerID: "local-server", HostFingerprint: "this-machine"}
+
+// answerIdentity makes the peer answer GET identity with what identity holds (nil: a 404, as an older
+// server that does not know the route); every other request goes to the peer's remote API.
+func answerIdentity(p *peer, identity *atomic.Pointer[remote.ServerIdentity]) {
+	p.handler.mu.Lock()
+	api := p.handler.next
+	p.handler.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != remoteapi.Prefix+"/identity" {
+			api.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		answer := identity.Load()
+		if answer == nil {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not found","code":"not_found"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(answer)
+	})
+	p.handler.mu.Unlock()
+}
+
+// A remote whose address is not loopback (the fixture places the peer on another machine) but whose
+// server says it runs on this machine is a remote on this host: a writer for scheduling and the
+// checkpoint, never handed off, and named so to the model.
+func TestRemoteOnThisHostByIdentityIsAWriterAndNeverHandedOff(t *testing.T) {
+	p := startPeerWith(t, peerGrant, func(o *remoteapi.Options) {
+		o.ServerID, o.HostFingerprint = "another-server", localIdentity.HostFingerprint
+	}, 0)
+	f := newRemoteSubagentFixtureOnHub(t, p, localIdentity, nil)
+	if !f.tool.MayChangeFiles(map[string]any{"task": "x", "agent": remoteAgent}) {
+		t.Fatal("a remote on this machine by its identity changes files under this session's checkpoint")
+	}
+	if !strings.Contains(f.tool.Definition.Description, "(peer) is [can change files; runs to its end]") {
+		t.Fatalf("the model is told the remote runs on this machine:\n%s", f.tool.Definition.Description)
+	}
+	replies := make(chan string, 1)
+	go func() {
+		out, _ := execToolText(f.tool, context.Background(), map[string]any{"task": "edit", "agent": remoteAgent, "wait_ms": json.Number("0")}, tools.ExecutionContext{CallID: "near", SessionKey: remoteCaller.SessionKey})
+		replies <- out
+	}()
+	run := f.peer.backend.run(t, 0)
+	select {
+	case out := <-replies:
+		t.Fatalf("a call to a remote on this machine returned while the remote still runs (wait_ms 0):\n%s", out)
+	case <-time.After(400 * time.Millisecond):
+	}
+	if list := f.asyncCall(t, map[string]any{"action": "list"}); strings.Contains(list, "remote_subagent") {
+		t.Fatalf("a remote on this machine left a handle:\n%s", list)
+	}
+	run.finish(remoteapi.RunResult{State: "done", Text: "edited here"})
+	select {
+	case out := <-replies:
+		if !strings.HasSuffix(out, "\nedited here") {
+			t.Fatalf("the call ends with the remote run's answer:\n%s", out)
+		}
+	case <-time.After(remoteSeamBound):
+		t.Fatal("the call did not end with the remote run")
+	}
+}
+
+// A server that says it is this very server (the same ServerID, whatever host it reports) is on this host.
+func TestRemoteThatIsThisServerByIdentityIsAWriter(t *testing.T) {
+	p := startPeerWith(t, peerGrant, func(o *remoteapi.Options) { o.ServerID = localIdentity.ServerID }, 0)
+	f := newRemoteSubagentFixtureOnHub(t, p, localIdentity, nil)
+	if !f.tool.MayChangeFiles(map[string]any{"task": "x", "agent": remoteAgent}) {
+		t.Fatal("this server reached under another address is on this host")
+	}
+}
+
+// A server of another machine, an older server without the route, a server without an identity and
+// a hub without one all leave the remote where its address puts it: a reader, handed off as before.
+func TestRemoteOfAnotherMachineOrWithoutIdentityStaysAReader(t *testing.T) {
+	for name, tc := range map[string]struct {
+		identity *remote.ServerIdentity
+		local    remote.ServerIdentity
+	}{
+		"another machine": {&remote.ServerIdentity{ServerID: "far-server", HostFingerprint: "far-machine"}, localIdentity},
+		"older server":    {nil, localIdentity},
+		"no identity":     {&remote.ServerIdentity{}, localIdentity},
+		"hub without one": {&localIdentity, remote.ServerIdentity{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := startPeer(t, peerGrant)
+			var identity atomic.Pointer[remote.ServerIdentity]
+			identity.Store(tc.identity)
+			answerIdentity(p, &identity)
+			f := newRemoteSubagentFixtureOnHub(t, p, tc.local, nil)
+			if f.tool.MayChangeFiles(map[string]any{"task": "x", "agent": remoteAgent}) {
+				t.Fatal("a remote of another machine changes files there, not under this session's checkpoint")
+			}
+			out := f.start(t, remoteAgent, 0, remoteCaller)
+			if !strings.HasPrefix(out, `{"run":"rs_`) {
+				t.Fatalf("a remote of another machine is handed off:\n%s", out)
+			}
+			f.peer.backend.run(t, 0).finish(remoteapi.RunResult{State: "done", Text: "far"})
+		})
+	}
+}
+
+// A remote the tool was built to treat as another machine whose server, at the same address, now says it
+// is this machine (a name that resolves here now, a tunnel that moved) is refused at start, as an edited
+// entry is: nothing reaches the server, so it never runs as a reader that may write here.
+func TestRemoteThatNowSaysItIsThisMachineIsRefusedAtStart(t *testing.T) {
+	p := startPeer(t, peerGrant)
+	var identity atomic.Pointer[remote.ServerIdentity]
+	identity.Store(&remote.ServerIdentity{ServerID: "far-server", HostFingerprint: "far-machine"})
+	answerIdentity(p, &identity)
+	f := newRemoteSubagentFixtureOnHub(t, p, localIdentity, nil)
+	if f.tool.MayChangeFiles(map[string]any{"task": "x", "agent": remoteAgent}) {
+		t.Fatal("the remote was prepared as another machine")
+	}
+	identity.Store(&remote.ServerIdentity{ServerID: "moved-server", HostFingerprint: localIdentity.HostFingerprint})
+	out := f.start(t, remoteAgent, 0, remoteCaller)
+	if !strings.HasPrefix(out, `{"error":"remote_changed"`) {
+		t.Fatalf("want remote_changed:\n%s", out)
+	}
+	if len(f.peer.backend.subs) != 0 {
+		t.Fatal("a refused call reached the server")
+	}
+	if list := f.asyncCall(t, map[string]any{"action": "list"}); strings.Contains(list, "remote_subagent") {
+		t.Fatalf("a refused call left a handle:\n%s", list)
 	}
 }

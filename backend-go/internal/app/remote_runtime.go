@@ -117,6 +117,12 @@ func (rt *remoteRuntime) options(settings sessionfs.RemoteAPISettings, table *re
 	if rt.config.LoadOptions != nil {
 		workspaceIDs = rt.resolver.WorkspaceIDs
 	}
+	// The server answers with the identity the resolver's hub compares remotes against, so a remote
+	// entry that reaches this server under any address is known to be this machine.
+	var identity remote.ServerIdentity
+	if rt.resolver != nil {
+		identity = rt.resolver.remotes.LocalIdentity()
+	}
 	return remoteapi.Options{
 		Tokens:          table,
 		Logger:          rt.config.HTTP.Logger,
@@ -131,6 +137,8 @@ func (rt *remoteRuntime) options(settings sessionfs.RemoteAPISettings, table *re
 		WorkspaceIDs:    workspaceIDs,
 		// expose_ephemeral_runs moves with a reload, like the limits.
 		ExposeEphemeralRuns: settings.ExposeEphemeralRuns,
+		ServerID:            identity.ServerID,
+		HostFingerprint:     identity.HostFingerprint,
 	}
 }
 

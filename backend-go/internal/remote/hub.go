@@ -10,6 +10,8 @@ import (
 // it ends them all. One Hub serves every session; each session names its own remotes folder.
 type Hub struct {
 	environment func(string) string
+	// identity is the server's own (HubOptions.Identity), against which SameHost compares a remote's.
+	identity ServerIdentity
 
 	mu      sync.Mutex
 	clients map[string]*hubClient
@@ -24,10 +26,25 @@ type hubClient struct {
 	client *Client
 }
 
-// NewHub returns a hub whose clients read token_env through environment (nil is os.Getenv).
+// HubOptions are what NewHubWithOptions takes.
+type HubOptions struct {
+	// Environment reads token_env; nil is os.Getenv.
+	Environment func(string) string
+	// Identity is the identity of the server the hub belongs to. Empty (the default) turns the identity
+	// check of Directory.SameHost off: a hub of a test or of a process that serves no remote API.
+	Identity ServerIdentity
+}
+
+// NewHub returns a hub whose clients read token_env through environment (nil is os.Getenv). It has no
+// identity of its own.
 func NewHub(environment func(string) string) *Hub {
+	return NewHubWithOptions(HubOptions{Environment: environment})
+}
+
+// NewHubWithOptions returns a hub with options.
+func NewHubWithOptions(options HubOptions) *Hub {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Hub{environment: environment, clients: map[string]*hubClient{}, ctx: ctx, cancel: cancel}
+	return &Hub{environment: options.Environment, identity: options.Identity, clients: map[string]*hubClient{}, ctx: ctx, cancel: cancel}
 }
 
 // Directory is the view of a hub onto one remotes folder, as one session sees it.

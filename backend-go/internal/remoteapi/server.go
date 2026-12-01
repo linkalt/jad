@@ -273,7 +273,19 @@ type Options struct {
 	// ExposeEphemeralRuns lets the subagent_runs routes show the runs of a profile that does not
 	// keep them on disk. Off, such a profile has an empty list and no run can be read.
 	ExposeEphemeralRuns bool
+	// ServerID and HostFingerprint are this server's identity (remote.ServerIdentity): GET identity
+	// answers them and every authenticated answer carries them as X-Jad-Server-ID and
+	// X-Jad-Host-Fingerprint, so a caller on this machine knows it reached this machine whatever
+	// address it used. Empty (the default) sends nothing: a test server stands for another machine.
+	ServerID        string
+	HostFingerprint string
 }
+
+// Identity headers, the names remote.HeaderServerID and remote.HeaderHostFingerprint read.
+const (
+	HeaderServerID        = "X-Jad-Server-ID"
+	HeaderHostFingerprint = "X-Jad-Host-Fingerprint"
+)
 
 // Server serves /api/remote/v1.
 type Server struct {
@@ -343,6 +355,10 @@ func (s *Server) Reconfigure(opts Options) error {
 	}
 	if opts.WorkspaceIDs == nil {
 		opts.WorkspaceIDs = current.WorkspaceIDs
+	}
+	// The identity is the process's and does not change with a reload.
+	if opts.ServerID == "" && opts.HostFingerprint == "" {
+		opts.ServerID, opts.HostFingerprint = current.ServerID, current.HostFingerprint
 	}
 	opts = withDefaults(opts)
 	s.opts.Store(&opts)
@@ -439,8 +455,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Only a caller with a token learns who answers, on every answer it gets from here on.
+	opts := s.options()
+	if opts.ServerID != "" {
+		w.Header().Set(HeaderServerID, opts.ServerID)
+	}
+	if opts.HostFingerprint != "" {
+		w.Header().Set(HeaderHostFingerprint, opts.HostFingerprint)
+	}
 	segments := strings.Split(strings.Trim(rest, "/"), "/")
 	switch {
+	case r.Method == http.MethodGet && len(segments) == 1 && segments[0] == "identity":
+		writeJSON(w, http.StatusOK, map[string]string{"server_id": opts.ServerID, "host_fingerprint": opts.HostFingerprint})
 	case r.Method == http.MethodGet && len(segments) == 1 && segments[0] == "profiles":
 		s.handleProfiles(w, r, token)
 	case r.Method == http.MethodPost && len(segments) == 1 && segments[0] == "messages":

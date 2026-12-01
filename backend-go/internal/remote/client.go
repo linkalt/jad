@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -66,6 +67,11 @@ type Options struct {
 	Environment func(string) string
 	// RetryBackoff is the pause before the first retry; zero is DefaultRetryBackoff.
 	RetryBackoff time.Duration
+	// IdentityTTL is how long the remote's identity, once seen, is trusted (Client.Identity); zero is
+	// DefaultIdentityTTL.
+	IdentityTTL time.Duration
+	// IdentityTimeout bounds one identity probe; zero is DefaultIdentityTimeout.
+	IdentityTimeout time.Duration
 }
 
 // Client calls one remote. It is safe for concurrent use; Close drops its idle connections.
@@ -77,6 +83,9 @@ type Client struct {
 	options   Options
 	slots     chan struct{}
 	control   chan struct{}
+
+	identityMu sync.Mutex
+	identity   identityCache
 }
 
 // NewClient builds the client of one entry: plain http over tcp or over a unix dialer,
@@ -87,6 +96,12 @@ func NewClient(entry Entry, options Options) *Client {
 	}
 	if options.RetryBackoff <= 0 {
 		options.RetryBackoff = DefaultRetryBackoff
+	}
+	if options.IdentityTTL <= 0 {
+		options.IdentityTTL = DefaultIdentityTTL
+	}
+	if options.IdentityTimeout <= 0 {
+		options.IdentityTimeout = DefaultIdentityTimeout
 	}
 	transport := &http.Transport{
 		// An explicit nil: HTTP_PROXY, HTTPS_PROXY and friends never apply to a remote.
@@ -278,14 +293,21 @@ func (c *Client) once(ctx context.Context, token string, request Request, payloa
 		*request.Header = response.Header.Clone()
 	}
 	if request.Raw != nil {
+		// Every successful answer says which server gave it, so a name that now reaches another server is
+		// judged by that one from the next Identity on.
+		c.noteIdentity(identityOfHeader(response.Header))
 		*request.Raw = data
 		return false, nil
 	}
-	if out == nil || len(bytes.TrimSpace(data)) == 0 {
-		return false, nil
+	if out != nil && len(bytes.TrimSpace(data)) > 0 {
+		if err := json.Unmarshal(data, out); err != nil {
+			return false, fmt.Errorf("remote %s: the answer is not the expected JSON", c.entry.Name)
+		}
 	}
-	if err := json.Unmarshal(data, out); err != nil {
-		return false, fmt.Errorf("remote %s: the answer is not the expected JSON", c.entry.Name)
+	// ProbeIdentity records the identity decoded from its own body; every other successful answer updates
+	// the cache from its headers after the body has been accepted.
+	if request.Path != apiPrefix+"identity" {
+		c.noteIdentity(identityOfHeader(response.Header))
 	}
 	return false, nil
 }

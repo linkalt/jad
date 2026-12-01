@@ -310,7 +310,8 @@ func (e Entry) Address() string {
 // confinement: it reads no DNS and no network, so a name that resolves to this machine, this machine's
 // own LAN or public address, a tunnel or port forward, or a network file system that shares the
 // folder with a server at another address all read as another machine. An address of another machine
-// says nothing about its file systems, so it is not.
+// says nothing about its file systems, so it is not. Directory.SameHost asks the server itself, which
+// covers the names, addresses and tunnels of a server that gives an identity.
 func (e Entry) SameHost() bool {
 	if e.Unix != "" {
 		return true

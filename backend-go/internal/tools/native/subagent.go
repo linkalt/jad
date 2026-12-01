@@ -812,10 +812,12 @@ func (s *subagentTool) sameHostRemotes() []string {
 // An entry that could not be read then, or a remote the tool does not know, counts as sharing: the call
 // fails to start, and serializing it costs nothing.
 //
-// This is a heuristic about the address and not confinement (remote.Entry.SameHost): a name that resolves
-// to this machine, this machine's own LAN or public address, a tunnel, or a network file system shared
-// with a server at another address is not detected and reads as another machine, whose calls are not
-// checkpointed here; a remote's own session on its side is never under this host's checkpoint.
+// The address is a heuristic and not confinement (remote.Entry.SameHost). A server that gives an identity
+// (remote.Directory.SameHost) is also known to be this server or this machine when it is reached by a
+// name that resolves here, this machine's own LAN or public address, or a tunnel. An older server without
+// an identity reached that way, one that did not answer when the tool was built, or a network file system
+// shared with a server on another machine is not detected and reads as another machine, whose calls are
+// not checkpointed here; a remote's own session on its side is never under this host's checkpoint.
 func (s *subagentTool) remoteSharesHost(reference string) bool {
 	name, _, _ := remote.Split(reference)
 	snapshot, known := s.remotes.snapshot[name]

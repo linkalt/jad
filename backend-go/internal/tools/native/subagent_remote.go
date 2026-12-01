@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"jad/backend-go/internal/asyncmgr"
@@ -67,26 +68,60 @@ type remoteAgentSettings struct {
 }
 
 // remoteSnapshot is one remote as the tool saw it when it was built. sameHost is true for a server on
-// this machine (remoteOnThisHost), and for an entry that could not be read, which is not trusted to be
-// anywhere else. address is the entry's address (remote.Entry.Address); it is only compared when sameHost
-// is false.
+// this machine by its address (remoteOnThisHost) or by the identity it gave (remoteIdentityOnThisHost),
+// and for an entry that could not be read, which is not trusted to be anywhere else. address is the
+// entry's address (remote.Entry.Address); it is only compared when sameHost is false.
 type remoteSnapshot struct {
 	sameHost bool
 	address  string
 }
 
-// takeRemoteSnapshot reads each allowed remote's entry once.
+// takeRemoteSnapshot reads each allowed remote's entry once. A remote whose address does not put it on
+// this machine is asked who it is (remoteIdentityOnThisHost) when the directory's hub has an identity,
+// all at once, so remotes that do not answer hold the build up for one identity timeout at most.
 func takeRemoteSnapshot(directory *remote.Directory, names []string) map[string]remoteSnapshot {
 	snapshot := make(map[string]remoteSnapshot, len(names))
+	probe := map[string]remote.Entry{}
 	for _, name := range names {
 		entry, err := directory.Entry(name)
 		if err != nil {
 			snapshot[name] = remoteSnapshot{sameHost: true}
 			continue
 		}
-		snapshot[name] = remoteSnapshot{sameHost: remoteOnThisHost(entry), address: entry.Address()}
+		sameHost := remoteOnThisHost(entry)
+		snapshot[name] = remoteSnapshot{sameHost: sameHost, address: entry.Address()}
+		if !sameHost && !directory.LocalIdentity().Empty() {
+			probe[name] = entry
+		}
 	}
+	if len(probe) == 0 {
+		return snapshot
+	}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for name, entry := range probe {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if remoteIdentityOnThisHost(context.Background(), directory, entry) {
+				mu.Lock()
+				snapshot[name] = remoteSnapshot{sameHost: true, address: entry.Address()}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
 	return snapshot
+}
+
+// remoteIdentityOnThisHost reports whether the remote's server says it is this server or runs on this
+// machine (remote.Directory.SameHost): an address that is not loopback, such as this machine's LAN
+// address, a name that resolves here or a tunnel, then still counts as this machine. A remote without an
+// identity (an older server) or one that does not answer in time counts as another machine, as its
+// address does; the probe is bounded by the client's identity timeout.
+func remoteIdentityOnThisHost(ctx context.Context, directory *remote.Directory, entry remote.Entry) bool {
+	same, _, _ := directory.SameHost(ctx, entry)
+	return same
 }
 
 func (r remoteAgentSettings) allowed(name string) bool { return slices.Contains(r.names, name) }
@@ -103,6 +138,22 @@ func remoteListText(names, onThisHost []string) string {
 		text += " A remote whose server runs on this machine (" + strings.Join(onThisHost, ", ") + ") is [can change files; runs to its end]: it is never handed off, whatever wait_ms says."
 	}
 	return text
+}
+
+// remoteNowOnThisHost asks the remote who it is right before a start (Client.ProbeIdentity, not the
+// cached identity, so the answer is of the server the start will reach) and reports whether that is this
+// server or this machine. A hub without an identity asks nothing.
+func (s *subagentTool) remoteNowOnThisHost(ctx context.Context, entry remote.Entry) bool {
+	local := s.remotes.directory.LocalIdentity()
+	if local.Empty() {
+		return false
+	}
+	client, err := s.remotes.directory.ClientFor(entry)
+	if err != nil {
+		return false
+	}
+	identity, ok, err := client.ProbeIdentity(ctx)
+	return err == nil && ok && local.Matches(identity)
 }
 
 // remoteOnThisHost reports whether the remote's server runs on this machine (remote.Entry.SameHost). It
@@ -178,6 +229,13 @@ func (s *subagentTool) startRemoteTarget(ctx context.Context, callID string, tar
 	if !snapshot.sameHost && entry.Address() != snapshot.address {
 		return tools.ExecutionErrorResult(callID, tools.StatusError, "remote_changed",
 			fmt.Sprintf("The entry of remote %s now reaches another address than the one this run was prepared with, so the call was not started. Start a new run to use the edited entry", name)), nil
+	}
+	// The same address may now reach this machine (a name that resolves elsewhere, a tunnel that moved):
+	// a server that now says it is this machine is refused as an edited entry is. One that does not
+	// answer, or has no identity, is started as before, and its start fails or succeeds on its own.
+	if !snapshot.sameHost && s.remoteNowOnThisHost(ctx, entry) {
+		return tools.ExecutionErrorResult(callID, tools.StatusError, "remote_changed",
+			fmt.Sprintf("Remote %s now reaches a server on this machine, not the one this run was prepared with, so the call was not started. Start a new run to use it as a remote on this machine", name)), nil
 	}
 	if !entry.Allows(target.Profile) {
 		return tools.ExecutionErrorResult(callID, tools.StatusForbidden, "remote_not_allowed",

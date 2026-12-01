@@ -394,6 +394,11 @@ func NewResolver(roots []sessionfs.Root, environment map[string]string, catalog 
 	if resolverOptions.leafBudget == nil {
 		resolverOptions.leafBudget = tools.NewLeafBudget(serverconfig.DefaultMaxLeafCalls)
 	}
+	// One identity per resolver: its remote API answers with it and its hub compares remotes against it.
+	remotes := remote.NewHubWithOptions(remote.HubOptions{
+		Environment: func(name string) string { return copyEnvironment[name] },
+		Identity:    remote.NewServerIdentity(),
+	})
 	resolver := &Resolver{
 		logger:            resolverOptions.logger,
 		reloadOptions:     resolverOptions.reload,
@@ -401,7 +406,7 @@ func NewResolver(roots []sessionfs.Root, environment map[string]string, catalog 
 		catalog:           catalog,
 		stores:            make(map[string]*storeEntry),
 		profileTurnCounts: make(map[string]profileTurnsEntry),
-		remotes:           remote.NewHub(func(name string) string { return copyEnvironment[name] }),
+		remotes:           remotes,
 		subagentManagers:  make(map[string]*native.SubagentManager),
 		leafBudget:        resolverOptions.leafBudget,
 		asyncHosts:        make(map[string]*native.AsyncHost),

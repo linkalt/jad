@@ -869,3 +869,77 @@ func TestGlobsWithCharacterClassesAreRejected(t *testing.T) {
 		}
 	}
 }
+
+// identityRequest sends GET identity (or path) with secret and the hop count hops ("" sends none).
+func (f *fixture) identityRequest(path, secret, hops string) (int, http.Header, map[string]any) {
+	f.t.Helper()
+	request, _ := http.NewRequest(http.MethodGet, f.http.URL+path, nil)
+	if secret != "" {
+		request.Header.Set("Authorization", "Bearer "+secret)
+	}
+	if hops != "" {
+		request.Header.Set(HeaderHops, hops)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(response.Body).Decode(&out)
+	return response.StatusCode, response.Header, out
+}
+
+// GET identity answers the server's identity to any valid token within the hop limit, and every
+// authenticated answer carries it in headers; nothing of it reaches a caller without a token.
+func TestIdentityRouteAndHeaders(t *testing.T) {
+	f := newFixture(t, defaultTable(t), func(o *Options) { o.ServerID, o.HostFingerprint = "srv-1", "fp-1" })
+	// The readonly token may do nothing but status: knowing who answers needs no action.
+	for _, secret := range []string{secretA, secretB} {
+		status, header, body := f.identityRequest(Prefix+"/identity", secret, "")
+		if status != http.StatusOK || body["server_id"] != "srv-1" || body["host_fingerprint"] != "fp-1" {
+			t.Fatalf("identity: %d %v", status, body)
+		}
+		if header.Get(HeaderServerID) != "srv-1" || header.Get(HeaderHostFingerprint) != "fp-1" {
+			t.Fatalf("identity headers: %v", header)
+		}
+	}
+	status, header, _ := f.identityRequest(Prefix+"/profiles?session=main", secretA, "")
+	if status != http.StatusOK || header.Get(HeaderServerID) != "srv-1" || header.Get(HeaderHostFingerprint) != "fp-1" {
+		t.Fatalf("a 2xx answer carries the identity: %d %v", status, header)
+	}
+	for name, secret := range map[string]string{"no token": "", "wrong token": "nope_0123456789abcdef0123456789abcdef"} {
+		status, header, body := f.identityRequest(Prefix+"/identity", secret, "")
+		if status != http.StatusUnauthorized || header.Get(HeaderServerID) != "" || header.Get(HeaderHostFingerprint) != "" || body["server_id"] != nil {
+			t.Fatalf("%s: %d %v %v", name, status, header, body)
+		}
+	}
+	status, header, body := f.identityRequest(Prefix+"/identity", secretA, "99")
+	if status != http.StatusLoopDetected || body["code"] != "remote_hop_limit" || header.Get(HeaderServerID) != "" {
+		t.Fatalf("hop limit: %d %v %v", status, header, body)
+	}
+	if status, _, _ := f.identityRequest(Prefix+"/identity/x", secretA, ""); status != http.StatusNotFound {
+		t.Fatalf("identity takes no path below it: %d", status)
+	}
+
+	// The identity is the process's: a reload that does not name one keeps it.
+	if err := f.server.Reconfigure(Options{Tokens: defaultTable(t)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, header, body := f.identityRequest(Prefix+"/identity", secretA, ""); body["server_id"] != "srv-1" || header.Get(HeaderHostFingerprint) != "fp-1" {
+		t.Fatalf("after reload: %v %v", header, body)
+	}
+}
+
+// A server without an identity (the default, a test server standing for another machine) answers the
+// route with empty values and sends no identity headers.
+func TestIdentityIsEmptyByDefault(t *testing.T) {
+	f := newFixture(t, defaultTable(t), nil)
+	status, header, body := f.identityRequest(Prefix+"/identity", secretA, "")
+	if status != http.StatusOK || body["server_id"] != "" || body["host_fingerprint"] != "" {
+		t.Fatalf("identity: %d %v", status, body)
+	}
+	if len(header.Values(HeaderServerID)) != 0 || len(header.Values(HeaderHostFingerprint)) != 0 {
+		t.Fatalf("no identity header without an identity: %v", header)
+	}
+}
