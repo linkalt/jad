@@ -324,9 +324,13 @@ func (g *shadowGit) deleteRef(ctx context.Context, ref string) error {
 // gc reclaims what deleteRef only unreferenced: --prune=now drops the objects the
 // deleted refs kept alive at once, where a plain gc would keep them in a cruft
 // pack for gc.pruneExpire (two weeks by default). The repository is bare and its
-// refs carry no reflog, so nothing can bring a pruned object back.
+// refs carry no reflog, so nothing can bring a pruned object back. It runs with the
+// snapshot index, so the gc keeps the objects that index names: the next snapshot
+// reuses the entries of unchanged files without hashing them again, and its
+// write-tree would fail on a pruned object (once every record was dropped to fit
+// max_total_bytes, for instance).
 func (g *shadowGit) gc(ctx context.Context) error {
-	_, err := g.run(ctx, []string{"gc", "--prune=now", "--quiet"}, runOptions{})
+	_, err := g.run(ctx, []string{"gc", "--prune=now", "--quiet"}, runOptions{index: snapshotIndex})
 	return err
 }
 

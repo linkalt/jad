@@ -129,72 +129,76 @@ func TestPruningReclaimsTheDiskTheDroppedCheckpointsHeld(t *testing.T) {
 	}
 }
 
-// M09b: a gc the service runs itself must make the size gate let snapshots through
-// again, in the service that pruned and in a fresh one for the same staging
-// directory, because the cached size is shared by staging path. The 200 files of
-// 2 KiB are about 800 KiB of loose objects (one 4 KiB block each), so a cap of
-// 1 MiB sits above the live set a gc keeps and below the garbage that accumulates.
-func TestAReclaimLetsTheSizeGateRecoverInTheSameAndInAFreshService(t *testing.T) {
-	f := newFixture(t, func(s *sessionfs.CheckpointSettings) {
-		s.MaxTotalBytes = 1024 * 1024
+// M09b / CORE-04: a repository over max_total_bytes long before max_checkpoints is
+// reached (here loose objects: 200 incompressible 2 KiB files are one 4 KiB block
+// each) must not wait for a prune: the capture runs a gc first, drops no record,
+// and lets the snapshot through, in the service that measured and in a fresh one
+// for the same staging directory (the cached size is shared by staging path).
+func TestAnOverBudgetRepositoryBelowMaxCheckpointsRecoversByAGcInTheSameAndAFreshService(t *testing.T) {
+	f, logPath := loggedFixture(t, func(s *sessionfs.CheckpointSettings) {
+		s.MaxTotalBytes = 1 << 40
 	})
-	for index := 0; index < 200; index++ {
-		f.write(t, fmt.Sprintf("file-%03d.bin", index), incompressible(int64(index), 2048))
-	}
-	kept := int(f.service.options.Settings.MaxCheckpoints)
-	turn := int64(0)
-	for ; turn < 100; turn++ {
-		id := f.service.Begin(context.Background(), "turn", turn)
-		if id == "" {
-			break
+	loose := func(seed int64) int64 {
+		t.Helper()
+		for index := 0; index < 200; index++ {
+			f.write(t, fmt.Sprintf("file-%d-%03d.bin", seed, index), incompressible(seed*1000+int64(index), 2048))
 		}
-		f.write(t, "file-000.bin", incompressible(1000+turn, 2048))
-		f.service.Finish(id)
-	}
-	if turn >= 100 {
-		t.Fatal("the repository never reached max_total_bytes")
-	}
-	if records := len(f.service.List()); records >= kept {
-		t.Fatalf("the gate tripped with %d records, at or over max_checkpoints (%d): a prune and its gc would have kept the repository under the cap", records, kept)
-	}
-	// Records keep coming while the gate refuses snapshots. The Begin past
-	// max_checkpoints prunes, and the gc that follows is what lets the gate recover.
-	for len(f.service.List()) < kept {
-		if id := f.service.Begin(context.Background(), "turn", turn); id != "" {
-			t.Fatalf("the size gate let a snapshot through with %d bytes, over checkpoint.max_total_bytes (%d)", f.service.size.bytes, f.service.options.Settings.MaxTotalBytes)
+		f.service.options.Settings.MaxTotalBytes = 1 << 40
+		f.service.Finish(f.begin(t, "turn", seed))
+		measured, err := f.service.git.repositoryBytes(context.Background())
+		if err != nil {
+			t.Fatal(err)
 		}
-		turn++
+		return measured
 	}
-	if id := f.service.Begin(context.Background(), "turn", turn); id != "" {
-		t.Fatal("the size gate let a snapshot through before the prune")
+	// Just under what the loose objects occupy: only a gc, which packs them, fits.
+	limit := loose(1) - 1
+	f.service.options.Settings.MaxTotalBytes = limit
+	if id := f.service.Begin(context.Background(), "turn", 2); id == "" {
+		t.Fatalf("the size gate still refuses after the gc it should have run, with %d bytes cached: %+v", f.service.size.bytes, f.service.List())
 	}
-	f.service.reclaiming.Wait()
-	if id := f.service.Begin(context.Background(), "turn", turn+1); id == "" {
-		t.Fatalf("the size gate still refuses after the gc, with %d bytes cached", f.service.size.bytes)
+	if calls := countCalls(t, logPath, "gc"); calls != 1 {
+		t.Fatalf("gc ran %d times, want the one that packed the loose objects", calls)
 	}
-	fresh := NewService(f.service.options)
-	if id := fresh.Begin(context.Background(), "turn", turn+2); id == "" {
-		t.Fatalf("the size gate still refuses a fresh service after the gc, with %d bytes cached", fresh.size.bytes)
+	if records := len(f.service.List()); records != 2 {
+		t.Fatalf("%d records, want both kept: a gc alone was enough", records)
+	}
+	if f.service.size.bytes > limit {
+		t.Fatalf("the cached size is %d, over the %d the gc brought it under", f.service.size.bytes, limit)
+	}
+
+	options := f.service.options
+	options.Settings.MaxTotalBytes = loose(3) - 1
+	fresh := NewService(options)
+	if id := fresh.Begin(context.Background(), "turn", 4); id == "" {
+		t.Fatalf("the size gate still refuses a fresh service, with %d bytes cached: %+v", fresh.size.bytes, fresh.List())
+	}
+	if calls := countCalls(t, logPath, "gc"); calls != 2 {
+		t.Fatalf("gc ran %d times, want one more for the fresh service", calls)
+	}
+	if records := len(fresh.List()); records != 4 {
+		t.Fatalf("%d records, want all 4 kept", records)
 	}
 }
 
-// A prune that drops nothing asks for no gc, even when the repository is over the
-// share of max_total_bytes that makes one worth it.
+// A run under max_total_bytes whose prune drops nothing runs no gc, even when
+// the repository is over the share of max_total_bytes that makes one worth it
+// after a prune: the over-budget recovery is only for a repository over the cap.
 func TestNoReclaimWithoutADroppedRecord(t *testing.T) {
 	f, logPath := loggedFixture(t, func(s *sessionfs.CheckpointSettings) {
 		s.MaxCheckpoints = 20
-		s.MaxTotalBytes = 8 * 1024
+		s.MaxTotalBytes = 160 * 1024
 	})
 	f.write(t, "a.txt", "a0\n")
 	for turn := int64(1); turn <= 5; turn++ {
-		if id := f.service.Begin(context.Background(), "turn", turn); id != "" {
-			f.write(t, "a.txt", fmt.Sprintf("a%d\n", turn))
-			f.service.Finish(id)
-		}
+		id := f.begin(t, "turn", turn)
+		f.write(t, "a.txt", fmt.Sprintf("a%d\n", turn))
+		f.service.Finish(id)
 	}
 	f.service.reclaiming.Wait()
-	if share := f.service.options.Settings.MaxTotalBytes / reclaimSizeDivisor; f.service.size.bytes <= share {
-		t.Fatalf("the repository holds %d bytes, not over the %d that make a gc worth it: the test proves nothing", f.service.size.bytes, share)
+	limit := f.service.options.Settings.MaxTotalBytes
+	if share := limit / reclaimSizeDivisor; f.service.size.bytes <= share || f.service.size.bytes > limit {
+		t.Fatalf("the repository holds %d bytes, not between the %d that make a gc worth it and max_total_bytes (%d): the test proves nothing", f.service.size.bytes, share, limit)
 	}
 	if calls := countCalls(t, logPath, "gc"); calls != 0 {
 		t.Fatalf("gc ran %d times with all %d records kept, want none", calls, len(f.service.List()))

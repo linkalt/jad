@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -542,6 +543,100 @@ func TestARunCheckpointLeftOpenByAStoppedServerIsListedAsInterruptedAndAFullRest
 	}
 	if f.file("a.txt") != "original" {
 		t.Fatalf("a.txt = %q, want the original", f.file("a.txt"))
+	}
+}
+
+// randomBytes is n bytes neither zlib nor a pack can shrink.
+func randomBytes(seed int64, n int) string {
+	data := make([]byte, n)
+	_, _ = rand.New(rand.NewSource(seed)).Read(data)
+	return string(data)
+}
+
+// addGarbage writes count unreachable loose objects of 4 KiB into the private repository.
+func (f *checkpointFixture) addGarbage(count int) {
+	f.t.Helper()
+	dir := f.t.TempDir()
+	var listed strings.Builder
+	for index := 0; index < count; index++ {
+		path := filepath.Join(dir, fmt.Sprintf("garbage-%d", index))
+		if err := os.WriteFile(path, []byte(randomBytes(int64(index), 4096)), 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+		listed.WriteString(path + "\n")
+	}
+	command := exec.Command("git", "--git-dir", filepath.Join(f.stateDir, "staging", "checkpoints.git"), "hash-object", "-w", "--stdin-paths")
+	command.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	command.Stdin = strings.NewReader(listed.String())
+	if output, err := command.CombinedOutput(); err != nil {
+		f.t.Fatalf("hash-object: %v: %s", err, output)
+	}
+}
+
+// CORE-04: an interrupted checkpoint restores in full mode although the private
+// repository grew over max_total_bytes after the run: the restore's capture runs
+// the gc that brings it back under, instead of answering 422 until the user acts.
+func TestAnInterruptedCheckpointIsRestoredAfterTheRepositoryGrewOverMaxTotalBytes(t *testing.T) {
+	f := newCheckpointFixture(t, checkpointFixtureOptions{
+		checkpoint: `{"enabled":true,"max_total_bytes":524288}`,
+		steps:      []providerStep{writeCall("w1", "a.txt", "agent"), {message: "done"}},
+	})
+	f.put("a.txt", "original")
+	if got := f.runToEnd(); got != "completed" {
+		t.Fatalf("run = %s", got)
+	}
+	f.leaveOpen("run")
+	f.addGarbage(200) // 200 loose objects of 4 KiB and a header: about 1.6 MiB on disk
+	_, records := f.checkpoints()
+	if len(records) != 1 || records[0]["state"] != "interrupted" {
+		t.Fatalf("records = %v, want one interrupted checkpoint", records)
+	}
+	id := records[0]["id"].(string)
+	if status, body := f.request(http.MethodPost, "/checkpoints/"+id+"/restore", `{"mode":"full"}`, true); status != http.StatusOK {
+		t.Fatalf("full restore over max_total_bytes: status = %d body = %s", status, body)
+	}
+	if f.file("a.txt") != "original" {
+		t.Fatalf("a.txt = %q, want the original", f.file("a.txt"))
+	}
+	_, records = f.checkpoints()
+	found := false
+	for _, record := range records {
+		if record["id"] == id {
+			found = record["state"] == "interrupted"
+		}
+	}
+	if !found {
+		t.Fatalf("records = %v, want the restored checkpoint kept as interrupted", records)
+	}
+}
+
+// A restore whose own checkpoint does not fit max_total_bytes answers 422
+// (unavailable) and leaves the workspace and the checkpoint alone.
+func TestARestoreThatCannotFitMaxTotalBytesAnswers422(t *testing.T) {
+	f := newCheckpointFixture(t, checkpointFixtureOptions{
+		checkpoint: `{"enabled":true,"max_total_bytes":4096}`,
+		steps:      []providerStep{writeCall("w1", "a.txt", "agent"), {message: "done"}},
+	})
+	f.put("a.txt", "original")
+	f.put("big.bin", randomBytes(1, 16*1024))
+	if got := f.runToEnd(); got != "completed" {
+		t.Fatalf("run = %s", got)
+	}
+	f.leaveOpen("run")
+	_, records := f.checkpoints()
+	if len(records) != 1 || records[0]["state"] != "interrupted" {
+		t.Fatalf("records = %v, want one interrupted checkpoint", records)
+	}
+	id := records[0]["id"].(string)
+	status, body := f.request(http.MethodPost, "/checkpoints/"+id+"/restore", `{"mode":"full"}`, true)
+	if status != http.StatusUnprocessableEntity || !strings.Contains(body, "max_total_bytes") {
+		t.Fatalf("restore: status = %d body = %s, want 422 over max_total_bytes", status, body)
+	}
+	if f.file("a.txt") != "agent" {
+		t.Fatalf("a.txt = %q, want the refused restore to leave it alone", f.file("a.txt"))
+	}
+	if _, records := f.checkpoints(); len(records) != 1 || records[0]["id"] != id {
+		t.Fatalf("records = %v, want the checkpoint kept", records)
 	}
 }
 

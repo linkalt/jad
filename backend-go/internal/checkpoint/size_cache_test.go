@@ -73,16 +73,30 @@ func TestARunMeasuresTheRepositoryOncePerCaptureAndNotBeforeEachOne(t *testing.T
 	}
 }
 
+// A cached size over max_total_bytes still gates the capture: with a gc that
+// cannot run the recovery stops after one attempt, drops no record and the
+// snapshot is skipped.
 func TestACachedSizeStillEnforcesMaxTotalBytes(t *testing.T) {
-	f, _ := loggedFixture(t, func(s *sessionfs.CheckpointSettings) { s.MaxTotalBytes = 1 << 40 })
+	binary, logPath := refusingGCGit(t)
+	f := newFixture(t, func(s *sessionfs.CheckpointSettings) {
+		s.GitBinary = binary
+		s.MaxTotalBytes = 1 << 40
+	})
 	f.write(t, "a.txt", "one")
-	if id := f.service.Begin(context.Background(), "turn", 1); id == "" {
+	first := f.service.Begin(context.Background(), "turn", 1)
+	if first == "" {
 		t.Fatal("first Begin took no checkpoint")
 	}
 	f.service.options.Settings.MaxTotalBytes = 1
 	f.write(t, "a.txt", "two")
 	if id := f.service.Begin(context.Background(), "turn", 2); id != "" {
 		t.Fatal("Begin took a checkpoint with the repository over max_total_bytes")
+	}
+	if calls := countCalls(t, logPath, "gc"); calls != 1 {
+		t.Fatalf("gc ran %d times, want one attempt", calls)
+	}
+	if recordIndex(f.service.readAll(), first) < 0 {
+		t.Fatal("a record was dropped although the gc that must follow could not run")
 	}
 	var record Record
 	for _, candidate := range f.service.List() {

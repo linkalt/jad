@@ -489,7 +489,10 @@ type capture struct {
 }
 
 // capture stages the workspace and returns its tree, or a *skipped error over a limit.
-func (s *Service) capture(ctx context.Context) (capture, error) {
+//
+// protectIDs are records the over-budget recovery (reclaimToBudget) must never drop:
+// the record being finished or restored and a restore's open undo record.
+func (s *Service) capture(ctx context.Context, protectIDs ...string) (capture, error) {
 	if err := s.assertWorkspaceAllowed(); err != nil {
 		return capture{}, err
 	}
@@ -499,16 +502,22 @@ func (s *Service) capture(ctx context.Context) (capture, error) {
 	if err := s.git.prepare(ctx, ExclusionPatterns(s.options.Workspace, s.options.HarnessPaths)); err != nil {
 		return capture{}, err
 	}
+	measured := false
 	if !s.size.known {
-		measured, err := s.git.repositoryBytes(ctx)
+		bytes, err := s.git.repositoryBytes(ctx)
 		if err != nil {
 			return capture{}, err
 		}
-		s.size.bytes, s.size.known = measured, true
+		s.size.bytes, s.size.known, measured = bytes, true, true
 	}
-	before := s.size.bytes
-	if before > s.options.Settings.MaxTotalBytes {
-		return capture{}, &skipped{fmt.Sprintf("the checkpoint repository holds %d bytes, over checkpoint.max_total_bytes (%d)", before, s.options.Settings.MaxTotalBytes)}
+	if s.size.bytes > s.options.Settings.MaxTotalBytes {
+		bytes, fits, err := s.reclaimToBudget(ctx, measured, protectIDs)
+		if err != nil {
+			return capture{}, err
+		}
+		if !fits {
+			return capture{}, &skipped{fmt.Sprintf("the checkpoint repository holds %d bytes, over checkpoint.max_total_bytes (%d) after trying a gc and pruning the oldest checkpoints it may drop; raise checkpoint.max_total_bytes", bytes, s.options.Settings.MaxTotalBytes)}
+		}
 	}
 	over, nested, err := s.git.exceedsFiles(ctx, s.options.Settings.MaxFiles)
 	if err != nil {
@@ -553,12 +562,110 @@ func (s *Service) prune(records []Record) ([]Record, int) {
 	if excess <= 0 {
 		return records, 0
 	}
-	for _, dropped := range records[:excess] {
+	s.dropRefs(records[:excess])
+	return records[excess:], int(excess)
+}
+
+// dropRefs deletes the refs that name the snapshots of dropped records.
+func (s *Service) dropRefs(dropped []Record) {
+	for _, record := range dropped {
 		for _, suffix := range []string{"before", "after"} {
-			_ = s.git.deleteRef(context.Background(), refPrefix+dropped.ID+"-"+suffix)
+			_ = s.git.deleteRef(context.Background(), refPrefix+record.ID+"-"+suffix)
 		}
 	}
-	return records[excess:], int(excess)
+}
+
+// reclaimToBudget is what a capture does before it refuses a repository over
+// max_total_bytes: it re-measures a cached size, runs a gc without dropping any
+// record (loose objects and what pruned refs left behind), and then, while the
+// repository is still over, drops the oldest records in passes of 1, 2, 4, ...
+// records that hold a snapshot (with the snapshot-less records before them),
+// with a gc and a measurement after each pass. A record in protectIDs is never
+// dropped. It stops when the repository fits, when nothing more may be dropped,
+// or when a gc or the list cannot be written, so it always ends; it reports the
+// last measured size and whether it fits. The caller holds the gate.
+func (s *Service) reclaimToBudget(ctx context.Context, measured bool, protectIDs []string) (int64, bool, error) {
+	limit := s.options.Settings.MaxTotalBytes
+	if !measured {
+		bytes, err := s.git.repositoryBytes(ctx)
+		if err != nil {
+			return 0, false, err
+		}
+		s.size.bytes, s.size.known = bytes, true
+		if bytes <= limit {
+			return bytes, true, nil
+		}
+	}
+	start := s.size.bytes
+	protected := make(map[string]bool, len(protectIDs))
+	for _, id := range protectIDs {
+		if id != "" {
+			protected[id] = true
+		}
+	}
+	dropped := 0
+	// batch 0 is the gc alone; each later pass doubles the snapshots it drops.
+	for batch := 0; ; batch = max(1, batch*2) {
+		if batch > 0 {
+			kept, evicted := evictOldest(s.readAll(), batch, protected)
+			if len(evicted) == 0 {
+				break
+			}
+			// The list is written first: a record must never name a snapshot whose
+			// objects the gc below has already removed.
+			if err := s.writeAll(kept); err != nil {
+				s.logger.Error("checkpoint: cannot prune checkpoints to fit checkpoint.max_total_bytes", "error", err)
+				break
+			}
+			s.dropRefs(evicted)
+			dropped += len(evicted)
+		}
+		if err := s.git.gc(ctx); err != nil {
+			s.logger.Warn("checkpoint: cannot reclaim the private repository", "error", err)
+			break
+		}
+		s.size.known = false
+		bytes, err := s.git.repositoryBytes(ctx)
+		if err != nil {
+			return 0, false, err
+		}
+		s.size.bytes, s.size.known = bytes, true
+		if bytes <= limit {
+			break
+		}
+	}
+	if dropped > 0 || s.size.bytes < start {
+		s.logger.Info("checkpoint: reclaimed the private repository over checkpoint.max_total_bytes",
+			"dropped_checkpoints", dropped, "before_bytes", start, "after_bytes", s.size.bytes, "max_total_bytes", limit)
+	}
+	return s.size.bytes, s.size.bytes <= limit, nil
+}
+
+// evictOldest splits records into those kept and the oldest ones dropped: up to
+// count records that hold a snapshot, with the snapshot-less records (skipped or
+// failed) before the last of them. Protected records are always kept.
+func evictOldest(records []Record, count int, protected map[string]bool) (kept, evicted []Record) {
+	cut, found := -1, 0
+	for position, record := range records {
+		if protected[record.ID] || (record.BeforeTree == "" && record.AfterTree == "") {
+			continue
+		}
+		cut = position
+		if found++; found == count {
+			break
+		}
+	}
+	if cut < 0 {
+		return records, nil
+	}
+	for position, record := range records {
+		if position <= cut && !protected[record.ID] {
+			evicted = append(evicted, record)
+		} else {
+			kept = append(kept, record)
+		}
+	}
+	return kept, evicted
 }
 
 // requestReclaim asks for the gc a prune needs; Finish, or a Begin that opened no
@@ -686,19 +793,17 @@ func (s *Service) Finish(id string) {
 	defer s.startPendingReclaim()
 	s.gate.Lock()
 	defer s.gate.Unlock()
-	records := s.readAll()
-	index := -1
-	for position := range records {
-		if records[position].ID == id {
-			index = position
-			break
-		}
+	if recordIndex(s.readAll(), id) < 0 {
+		return
 	}
+	captured, err := s.capture(ctx, id)
+	// Read after the capture: one over max_total_bytes may have dropped older records.
+	records := s.readAll()
+	index := recordIndex(records, id)
 	if index < 0 {
 		return
 	}
 	record := &records[index]
-	captured, err := s.capture(ctx)
 	if err == nil {
 		err = s.keep(ctx, record.ID, "after", captured.tree, "after "+record.TurnID)
 	}
@@ -715,6 +820,16 @@ func (s *Service) Finish(id string) {
 	if err := s.writeAll(records); err != nil {
 		s.logger.Error("checkpoint: cannot finish checkpoint", "checkpoint", id, "error", err)
 	}
+}
+
+// recordIndex is the position of the record with id, or -1.
+func recordIndex(records []Record, id string) int {
+	for position := range records {
+		if records[position].ID == id {
+			return position
+		}
+	}
+	return -1
 }
 
 // ---- restore -------------------------------------------------------------------
@@ -839,7 +954,8 @@ func (s *Service) restore(ctx context.Context, record Record, mode string, dryRu
 	if err := s.git.prepare(ctx, ExclusionPatterns(s.options.Workspace, s.options.HarnessPaths)); err != nil {
 		return RestoreResult{}, err
 	}
-	current, err := s.capture(ctx)
+	// The checkpoint being restored is never dropped to fit max_total_bytes.
+	current, err := s.capture(ctx, record.ID)
 	if err != nil {
 		return RestoreResult{}, err
 	}
@@ -916,7 +1032,7 @@ func (s *Service) restore(ctx context.Context, record Record, mode string, dryRu
 			return failed(err)
 		}
 	}
-	after, err := s.capture(ctx)
+	after, err := s.capture(ctx, record.ID, undo.ID)
 	if err != nil {
 		return failed(err)
 	}
