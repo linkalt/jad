@@ -660,8 +660,9 @@ func TestARestoreWhoseCheckoutOrSecondCaptureFailsLeavesAFailedUndoRecord(t *tes
 	} {
 		t.Run(name, func(t *testing.T) {
 			wrapper := filepath.Join(t.TempDir(), "git-wrapper.sh")
-			t.Setenv("MARK", filepath.Join(t.TempDir(), "mark"))
-			if err := os.WriteFile(wrapper, []byte("#!/bin/sh\n"+script+"\nexec "+realGit+" \"$@\"\n"), 0o755); err != nil {
+			mark := filepath.Join(t.TempDir(), "mark")
+			body := "#!/bin/sh\nMARK='" + mark + "'\n" + script + "\nexec '" + realGit + "' \"$@\"\n"
+			if err := os.WriteFile(wrapper, []byte(body), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			f := newFixture(t, func(settings *sessionfs.CheckpointSettings) { settings.GitBinary = wrapper })

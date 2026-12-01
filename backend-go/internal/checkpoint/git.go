@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"jad/backend-go/internal/worktree"
 )
 
 // Git failure kinds. "unavailable" means the binary cannot be run at all.
@@ -81,19 +83,10 @@ var fixedConfig = []string{
 	"maintenance.auto=false",
 }
 
-var inheritedGitVariables = map[string]bool{
-	"GIT_DIR": true, "GIT_WORK_TREE": true, "GIT_INDEX_FILE": true, "GIT_OBJECT_DIRECTORY": true,
-	"GIT_ALTERNATE_OBJECT_DIRECTORIES": true, "GIT_NAMESPACE": true,
-}
-
 func (g *shadowGit) env(indexFile string, bound bool) []string {
-	env := make([]string, 0, len(os.Environ())+12)
-	for _, entry := range os.Environ() {
-		name, _, _ := strings.Cut(entry, "=")
-		if !inheritedGitVariables[name] {
-			env = append(env, entry)
-		}
-	}
+	base := worktree.HarnessGitEnv(os.Environ())
+	env := make([]string, 0, len(base)+12)
+	env = append(env, base...)
 	// `git init` refuses a work tree it was not asked for, so it runs unbound.
 	if bound {
 		env = append(env, "GIT_DIR="+g.gitDir, "GIT_WORK_TREE="+g.workDir)

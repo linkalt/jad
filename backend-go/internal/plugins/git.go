@@ -10,9 +10,81 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
+
+// remoteGitEnvAllowlist keeps minimal local-git host variables plus SSH, proxy, and TLS CA
+// variables needed for remote plugin git clones, stripping model API keys and server/remote
+// tokens.
+var remoteGitEnvAllowlist = map[string]struct{}{
+	"PATH":                      {},
+	"HOME":                      {},
+	"LANG":                      {},
+	"LC_ALL":                    {},
+	"LC_CTYPE":                  {},
+	"TMPDIR":                    {},
+	"TMP":                       {},
+	"TEMP":                      {},
+	"SYSTEMROOT":                {},
+	"WINDIR":                    {},
+	"ComSpec":                   {},
+	"PATHEXT":                   {},
+	"XDG_CONFIG_HOME":           {},
+	"USER":                      {},
+	"LOGNAME":                   {},
+	"SSH_AUTH_SOCK":             {},
+	"SSH_AGENT_PID":             {},
+	"GIT_SSH":                   {},
+	"GIT_SSH_COMMAND":           {},
+	"HTTP_PROXY":                {},
+	"HTTPS_PROXY":               {},
+	"ALL_PROXY":                 {},
+	"NO_PROXY":                  {},
+	"http_proxy":                {},
+	"https_proxy":               {},
+	"all_proxy":                 {},
+	"no_proxy":                  {},
+	"SSL_CERT_FILE":             {},
+	"SSL_CERT_DIR":              {},
+	"CURL_CA_BUNDLE":            {},
+	"GIT_SSL_CAINFO":            {},
+	"GIT_SSL_CAPATH":            {},
+	"GIT_HTTP_PROXY_AUTHMETHOD": {},
+}
+
+var remoteGitEnvAllowlistUpper = func() map[string]struct{} {
+	upper := make(map[string]struct{}, len(remoteGitEnvAllowlist))
+	for name := range remoteGitEnvAllowlist {
+		upper[strings.ToUpper(name)] = struct{}{}
+	}
+	return upper
+}()
+
+func remoteGitEnv(base []string) []string {
+	return filterRemoteGitEnv(base, runtime.GOOS == "windows")
+}
+
+func filterRemoteGitEnv(base []string, caseInsensitive bool) []string {
+	kept := make([]string, 0, len(remoteGitEnvAllowlist))
+	for _, entry := range base {
+		name, _, found := strings.Cut(entry, "=")
+		if !found || name == "" {
+			continue
+		}
+		if caseInsensitive {
+			if _, ok := remoteGitEnvAllowlistUpper[strings.ToUpper(name)]; ok {
+				kept = append(kept, entry)
+			}
+			continue
+		}
+		if _, ok := remoteGitEnvAllowlist[name]; ok {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
+}
 
 // GitSource is a plugin in a git repository: the repository's URL, the branch, tag or
 // commit to install (the default branch when empty) and the plugin's folder in it (the
@@ -157,7 +229,7 @@ func cloneRef(ctx context.Context, source GitSource, dir string) (string, error)
 func runGit(ctx context.Context, program, rawURL string, args ...string) (string, error) {
 	full := append([]string{"-c", "protocol.ext.allow=never"}, args...)
 	command := exec.CommandContext(ctx, program, full...)
-	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
+	command.Env = append(remoteGitEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
 	var stdout, stderr bytes.Buffer
 	command.Stdout, command.Stderr = &stdout, &stderr
 	if err := command.Run(); err != nil {

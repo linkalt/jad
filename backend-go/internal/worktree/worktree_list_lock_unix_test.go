@@ -98,15 +98,18 @@ func TestWorktreeListLockIsHeldAroundGitWorktreeCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := filepath.Join(t.TempDir(), "git.log")
-	t.Setenv(gitWrapEnv, real)
-	t.Setenv(gitLockEnv, worktreeListLockPath(t, repo))
-	t.Setenv(gitLogEnv, log)
+	wrapper := filepath.Join(t.TempDir(), "git-wrap.sh")
+	script := fmt.Sprintf("#!/bin/sh\nexport %s=%q %s=%q %s=%q\nexec %q \"$@\"\n",
+		gitWrapEnv, real, gitLockEnv, worktreeListLockPath(t, repo), gitLogEnv, log, self)
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for _, materialize := range []string{MaterializeCheckout, MaterializeOverlay} {
 		t.Run(materialize, func(t *testing.T) {
 			_ = os.Remove(log)
 			ctx := context.Background()
 			options := testOptions()
-			options.Git, options.Materialize = self, materialize
+			options.Git, options.Materialize = wrapper, materialize
 			tree, err := Create(ctx, options, repo, "list-lock-"+materialize, "")
 			if err != nil {
 				t.Fatal(err)

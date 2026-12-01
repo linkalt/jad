@@ -35,6 +35,7 @@ func ProbeSandbox(ctx context.Context, sandbox *sessionfs.SandboxSettings, worki
 	command := exec.CommandContext(ctx, launch.resolved, launch.args...)
 	command.Args[0] = launch.configured
 	command.Dir = launch.dir
+	command.Env = environmentWithoutServerToken()
 	command.ExtraFiles = launch.bindFiles
 	var stderr bytes.Buffer
 	command.Stderr = &stderr

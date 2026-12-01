@@ -123,6 +123,7 @@ func startHolder(ctx context.Context, bwrap string, layers worktree.Layers, shar
 	defer outputReader.Close()
 	command := exec.Command(executable, holderArguments(layers, shares, program)...)
 	command.Dir = string(filepath.Separator)
+	command.Env = environmentWithoutServerToken()
 	command.Stdin = inputReader
 	command.Stdout = outputWriter
 	var stderr strings.Builder
@@ -427,6 +428,7 @@ func ProbeOverlay(ctx context.Context, bwrap string, timeout time.Duration) erro
 	}
 	command := exec.CommandContext(ctx, launch.resolved, launch.args...)
 	command.Dir = launch.dir
+	command.Env = environmentWithoutServerToken()
 	var stderr strings.Builder
 	command.Stderr = &limitedWriter{builder: &stderr, limit: 4096}
 	output, err := command.Output()
