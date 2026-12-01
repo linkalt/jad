@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"jad/backend-go/internal/catalog"
 )
 
 const (
@@ -63,6 +65,10 @@ type NativeSubagentSettings struct {
 	// call's model argument may pick. The catalog-layout loader fills it when ModelChoice is
 	// on; nil offers none.
 	ProfileModels map[string]string
+	// ProfileModelOffer is ProfileModels as catalog entries with the scope each was offered from:
+	// what a call's models selectors narrow, so a scope prefix picks only an offered model. The
+	// catalog-layout loader fills it with ProfileModels; nil narrows ProfileModels without scopes.
+	ProfileModelOffer *catalog.Catalog `json:"-"`
 	// SandboxChoice (sandbox_choice, off by default) are the sandbox templates a call's sandbox
 	// argument may pick; SandboxChoices are them resolved by the catalog-layout loader. Nil
 	// offers none, and the tool's definition is the one it had before the argument existed.

@@ -212,14 +212,19 @@ func loadLayoutSessionSettings(location Location, layout Layout, requestedProfil
 	}
 	if config.NativeSubagent != nil && config.NativeSubagent.ModelChoice {
 		// A sub-agent picks among the profile's shared models only: the own ones are not
-		// visible to it (decider 3c C2).
-		shared := make(map[string]string, len(modelPaths))
-		for id, path := range modelPaths {
-			if !own.own(path) {
-				shared[id] = path
+		// visible to it (decider 3c C2). The entries keep the scope they were offered from,
+		// so a call's models selectors pick among these and nothing else.
+		offered, _ := judged.verdicts[entry.ID()].offer(sessionPath, entry.ID())
+		shared := make(map[string]string, offered.Len())
+		var sharedEntries []catalog.Entry
+		for _, item := range offered.Entries() {
+			if !own.own(item.Path) {
+				shared[item.ID()] = item.Path
+				sharedEntries = append(sharedEntries, item)
 			}
 		}
 		config.NativeSubagent.ProfileModels = shared
+		config.NativeSubagent.ProfileModelOffer = catalog.FromEntries("model", sharedEntries)
 	}
 	if config.ReasoningEffort != "" {
 		// Refuse an effort the model does not offer now, before a run stores the user message.

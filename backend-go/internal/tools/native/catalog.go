@@ -113,7 +113,7 @@ func buildCatalogSections(config sessionfs.SessionConfig, deps CatalogDeps) (Cat
 	}
 	// Last, because a child gets the tools that are already enabled here.
 	if config.NativeSubagent != nil {
-		definition, err := requireOptionalPropertiesDefinition(config, definitions, "subagent", subagentToolID, subagentInputSchema, subagentModelProperty, subagentSandboxProperty)
+		definition, err := requireOptionalPropertiesDefinition(config, definitions, "subagent", subagentToolID, subagentInputSchema, subagentModelProperty, subagentSandboxProperty, subagentModelsProperty)
 		if err != nil {
 			return CatalogSections{}, err
 		}
@@ -322,12 +322,19 @@ func requireTaskDefinition(config sessionfs.SessionConfig, definitions map[strin
 // properties (model, then sandbox; optionalPropertiesSchema): the definition file may hold the
 // full schema, the schema without sandbox, or the schema without sandbox and model (the one
 // the tool had before either existed), so a file copied from an older version still loads.
+// later are lines of model that came after it (subagent's models): the full schema and the one
+// without sandbox, each without them, are the ones the versions before had and also load.
 // The tool builds the schema the model sees itself, so the file's copy is only checked.
-func requireOptionalPropertiesDefinition(config sessionfs.SessionConfig, definitions map[string]tools.Definition, name, id string, schema json.RawMessage, model, sandbox string) (tools.Definition, error) {
+func requireOptionalPropertiesDefinition(config sessionfs.SessionConfig, definitions map[string]tools.Definition, name, id string, schema json.RawMessage, model, sandbox string, later ...string) (tools.Definition, error) {
 	if definition, exists := definitions[id]; exists && definition.Name == name && definition.Source == "native" {
-		older := [][]optionalProperty{{{model, true}, {sandbox, false}}, {{model, false}, {sandbox, false}}}
-		for _, properties := range older {
-			if matches, err := sameJSON(definition.InputSchema, optionalPropertiesSchema(schema, properties)); err == nil && matches {
+		withoutSandbox := optionalPropertiesSchema(schema, []optionalProperty{{model, true}, {sandbox, false}})
+		older := []json.RawMessage{withoutSandbox, optionalPropertiesSchema(schema, []optionalProperty{{model, false}, {sandbox, false}})}
+		for _, line := range later {
+			off := []optionalProperty{{line, false}}
+			older = append(older, optionalPropertiesSchema(schema, off), optionalPropertiesSchema(withoutSandbox, off))
+		}
+		for _, candidate := range older {
+			if matches, err := sameJSON(definition.InputSchema, candidate); err == nil && matches {
 				return definition, nil
 			}
 		}

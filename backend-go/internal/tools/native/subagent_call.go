@@ -146,8 +146,12 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	// Taken before a sandbox choice changes the agent: the key names the servers the agent's
 	// tools were listed from, which the loader narrows by the run's environment.
 	runMCP := s.runMCPFor(agent)
-	if agent.config, problem = withCallModel(agent.config, arguments, s.settings.ProfileModels); problem != "" {
+	modelChoice, models, selected, problem := callModel(arguments, s.settings)
+	if problem != "" {
 		return modelUnavailable(callID, problem, s.settings.ProfileModels), nil
+	}
+	if agent.config, problem = withCallModel(agent.config, modelChoice, models, selected); problem != "" {
+		return modelUnavailable(callID, problem, models), nil
 	}
 	sandboxName, _ := arguments["sandbox"].(string)
 	if sandboxName == "" {
@@ -302,7 +306,7 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 			Execution: childExecution,
 			// Values only: a background child outlives the call that started it.
 			CallerValues: context.WithoutCancel(ctx),
-			Caller:       subagentCaller(ctx, execution, arguments, sandboxName),
+			Caller:       subagentCaller(ctx, execution, modelChoice, sandboxName),
 		},
 		changedMax: int(s.settings.ChangedFilesMax),
 		keep:       int(s.settings.KeepFinished),
@@ -402,12 +406,13 @@ func depthExceededError(callID string) tools.Result {
 }
 
 // subagentCaller is the CallerContext of a subagent call (phase R1): the run scope of the call,
-// the remote caller the remote API marked, the model the call named, and the sandbox the run
-// starts in (the one the call named, or for a resume the source's, as subagentStart.sandbox).
-func subagentCaller(ctx context.Context, execution tools.ExecutionContext, arguments map[string]any, sandboxName string) tools.CallerContext {
+// the remote caller the remote API marked, the model the call chose (the one it named, or the
+// one its models selected; callModel), and the sandbox the run starts in (the one the call
+// named, or for a resume the source's, as subagentStart.sandbox).
+func subagentCaller(ctx context.Context, execution tools.ExecutionContext, modelChoice, sandboxName string) tools.CallerContext {
 	caller := execution.Caller()
 	caller.RemoteCaller = remoteCallerOf(ctx)
-	caller.ModelChoice, _ = arguments["model"].(string)
+	caller.ModelChoice = modelChoice
 	caller.SandboxChoice = sandboxName
 	return caller
 }

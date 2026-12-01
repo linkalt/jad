@@ -26,6 +26,11 @@
             "type": "string",
             "description": "Model ID for this run, optionally @<effort>: one listed below. Omit for the agent's model, else the session default."
           },
+          "models": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Narrows the models below: <category>, <category>/<name> or *. model must be one of them; else the first sorted ID runs."
+          },
           "sandbox": {
             "type": "string",
             "description": "Sandbox template for this run: one listed below. Omit for the agent's, else the session's. Can only narrow, never widen."

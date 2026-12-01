@@ -245,11 +245,17 @@ func remoteReferenceError(callID, message string) tools.Result {
 	return res
 }
 
-// refuseRemoteChoices refuses the model and sandbox arguments of a call that runs on a remote: the
+// refuseRemoteChoices refuses the model, models and sandbox arguments of a call that runs on a remote: the
 // remote's agent runs on its own model and in its own environment.
 func refuseRemoteChoices(callID string, arguments map[string]any) (tools.Result, bool) {
 	if _, named := arguments["model"].(string); named {
 		msg := "A remote agent runs on its remote's own model; leave model out"
+		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "model_unavailable", msg)
+		res.Msg = msg
+		return res, true
+	}
+	if _, named := arguments["models"]; named {
+		msg := "A remote agent runs on its remote's own model; leave models out"
 		res := tools.ExecutionErrorResult(callID, tools.StatusInvalidInput, "model_unavailable", msg)
 		res.Msg = msg
 		return res, true

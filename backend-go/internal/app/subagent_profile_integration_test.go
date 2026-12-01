@@ -25,6 +25,8 @@ type otherProfile struct {
 	sandbox map[string]any
 	// noSubagent leaves tools.native.subagent out of the profile's toolset.
 	noSubagent bool
+	// modelChoice turns on the profile's tools.native.subagent.model_choice.
+	modelChoice bool
 }
 
 // newProfileSubagentFixture is the sub-agent fixture with dev/other added as other describes, and
@@ -64,6 +66,9 @@ func addOtherProfile(t *testing.T, f subagentFixture, other otherProfile) {
 	if !other.noSubagent {
 		native["subagent"] = map[string]any{"max_tags": 1, "agents": map[string]any{"beta": map[string]any{
 			"model": "openai/beta", "description": "Beta reviews.", "instructions": "BETA-INSTRUCTIONS", "tools": []string{"skill"}}}}
+		if other.modelChoice {
+			native["subagent"].(map[string]any)["model_choice"] = true
+		}
 	}
 	writeJSON(t, filepath.Join(global, "tools", "coding", "other.json"), map[string]any{"native": native, "extension": map[string]any{"skill": map[string]any{}}})
 	var session map[string]any

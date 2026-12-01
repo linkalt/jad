@@ -18,10 +18,15 @@ import (
 
 const subagentToolID = "native.subagent"
 
-// subagentModelProperty is the schema line of the model argument; the tool has it only with
-// tools.native.subagent.model_choice on.
+// subagentModelsProperty is the schema line of the models argument, which came after model:
+// a definition file with the schema before it still loads (requireOptionalPropertiesDefinition).
+const subagentModelsProperty = `
+    "models":{"type":"array","items":{"type":"string"},"description":"Narrows the models below: <category>, <category>/<name> or *. model must be one of them; else the first sorted ID runs."},`
+
+// subagentModelProperty is the schema lines of the model and models arguments; the tool has
+// them only with tools.native.subagent.model_choice on.
 const subagentModelProperty = `
-    "model":{"type":"string","description":"Model ID for this run, optionally @<effort>: one listed below. Omit for the agent's model, else the session default."},`
+    "model":{"type":"string","description":"Model ID for this run, optionally @<effort>: one listed below. Omit for the agent's model, else the session default."},` + subagentModelsProperty
 
 // subagentSandboxProperty is the schema line of the sandbox argument; the tool has it only with
 // tools.native.subagent.sandbox_choice set.

@@ -192,6 +192,14 @@ func (c *Catalog) Narrow(sel Selection) (*Catalog, error) {
 	return narrowed, nil
 }
 
+// FromEntries is a catalog of exactly these entries, with the scope each one has. It has no
+// ambiguous IDs and no skipped files, so a selector, a scope-prefixed one included, can pick
+// nothing but these entries: an offer made from another catalog's entries stays that offer.
+// The entries must have distinct IDs.
+func FromEntries(kind string, entries []Entry) *Catalog {
+	return newCatalog(kind, append([]Entry(nil), entries...))
+}
+
 // With returns the catalog with entry added, or in place of the entry with its ID. The
 // catalog keeps what the scan left out and the ambiguous IDs, so a trial load can put a
 // candidate file into a scanned catalog without losing the scan's notes.
