@@ -95,11 +95,11 @@ func TestRemoteStartedRunResumesByItsRemoteID(t *testing.T) {
 	}
 }
 
-// A restarted server does not know the remote ids of the runs before it: the old rr_ id is refused as
-// unknown_run, the same code another token's run gets. Its run is still in the manifest, so the local
-// run exists; only the remote name for it is gone.
-func TestRemoteResumeOfAnOldRemoteIDIsUnknownAfterARestart(t *testing.T) {
-	f := newSubagentFixture(t, map[string]any{"model": "child.json", "description": "Finds facts."})
+// A restarted server knows the remote ids of the runs before it only from their manifests: a profile
+// with persist_runs false keeps none, so the old rr_ id is refused as unknown_run, the same code
+// another token's run gets.
+func TestRemoteResumeOfAnOldRemoteIDIsUnknownAfterARestartWithoutPersistRuns(t *testing.T) {
+	f := newSubagentFixture(t, map[string]any{"model": "child.json", "description": "Finds facts.", "__subagent_settings": map[string]any{"persist_runs": false}})
 	server := startRemoteServer(t, f, tokenTable(tokenRow("peer", remoteTestSecret, fullGrant)))
 
 	status, body := server.call(t, "POST", remoteapi.Prefix+"/subagents", remoteTestSecret, map[string]any{

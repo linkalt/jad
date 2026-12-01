@@ -201,7 +201,7 @@ func TestRemoteSubagentRunsOfAnEphemeralProfileFollowTheLiveSetting(t *testing.T
 // The runs a shared storage directory holds are one profile's own: after a restart, the run of
 // another session and the run of another profile that share the directory are neither listed nor
 // found by id, summary or transcript, while the profile's own persisted run survives by its native
-// id (the remote id is gone with the process).
+// id and by the remote id its manifest keeps.
 func TestRemoteSubagentRunsSurviveARestartAndStayWithTheirProfile(t *testing.T) {
 	f := newSubagentFixture(t, map[string]any{"model": "child.json", "description": "Finds facts."})
 	first := startRemoteServer(t, f, tokenTable(tokenRow("peer", remoteTestSecret, fullGrant)))
@@ -242,8 +242,8 @@ func TestRemoteSubagentRunsSurviveARestartAndStayWithTheirProfile(t *testing.T) 
 	if status != http.StatusOK || body["persisted"] != true || len(runs) != 1 || runs[0]["id"] != nativeID || runs[0]["status"] != "done" {
 		t.Fatalf("list after the restart: %d %v", status, body)
 	}
-	if runs[0]["remote_run_id"] != nil {
-		t.Fatalf("the remote id of the earlier process is gone: %v", runs[0])
+	if runs[0]["remote_run_id"] != remoteID {
+		t.Fatalf("the remote id %s of the earlier process is not kept: %v", remoteID, runs[0])
 	}
 	raw, _ := json.Marshal(body)
 	if strings.Contains(string(raw), "sub_0000f00") {
@@ -255,8 +255,8 @@ func TestRemoteSubagentRunsSurviveARestartAndStayWithTheirProfile(t *testing.T) 
 	if status, transcript := second.call(t, http.MethodGet, runsRoute+"/"+nativeID+"/transcript?"+runsQuery, remoteTestSecret, nil); status != http.StatusOK || !strings.Contains(transcript["output"].(string), "the answer is 42") {
 		t.Fatalf("transcript after the restart: %d %v", status, transcript)
 	}
-	if status, body := second.call(t, http.MethodGet, runsRoute+"/"+remoteID+"?"+runsQuery, remoteTestSecret, nil); status != http.StatusNotFound || body["code"] != "no_run" {
-		t.Fatalf("the earlier remote id: %d %v", status, body)
+	if status, info := second.call(t, http.MethodGet, runsRoute+"/"+remoteID+"?"+runsQuery, remoteTestSecret, nil); status != http.StatusOK || !strings.Contains(info["output"].(string), nativeID) {
+		t.Fatalf("the earlier remote id: %d %v", status, info)
 	}
 	for id := range foreign {
 		for _, path := range []string{runsRoute + "/" + id + "?" + runsQuery, runsRoute + "/" + id + "/transcript?" + runsQuery} {

@@ -110,6 +110,29 @@ func (s *profileQueueSet) beginWait(e waitEdge) func() {
 	}
 	s.edges[e]++
 	s.mu.Unlock()
+	return s.endWait(e)
+}
+
+// tryBeginWait records the wait e as beginWait does, unless it would close a loop of profiles
+// each blocked on the next: e.from is e.to, or e.to is already blocked, directly or through
+// others, on e.from. The check and the record are one step under s.mu, so two waits that would
+// close a loop together cannot both pass. It reports false, and records nothing, for a loop.
+func (s *profileQueueSet) tryBeginWait(e waitEdge) (func(), bool) {
+	s.mu.Lock()
+	if e.from == e.to || s.reachesLocked(e.to, e.from) {
+		s.mu.Unlock()
+		return nil, false
+	}
+	if s.edges == nil {
+		s.edges = map[waitEdge]int{}
+	}
+	s.edges[e]++
+	s.mu.Unlock()
+	return s.endWait(e), true
+}
+
+// endWait is the one-shot function that ends a recorded wait e.
+func (s *profileQueueSet) endWait(e waitEdge) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -200,9 +223,14 @@ func (s *profileQueueSet) position(key string, run *profileMessageRun) (int, int
 // profile (as a call waiting for an answer, or as a message waiting for a busy profile).
 // Such calls could only end by timeout. The caller holds s.mu.
 func (s *profileQueueSet) waitsForCaller(p *profileMessagePlan) bool {
-	target, caller := chainNode(p.reference, p.target), chainNode(p.callerRef, p.caller)
-	seen := map[string]bool{target: true}
-	pending := []string{target}
+	return s.reachesLocked(chainNode(p.reference, p.target), chainNode(p.callerRef, p.caller))
+}
+
+// reachesLocked reports that node from is blocked, directly or through others, on node target:
+// a path of wait edges leads from one to the other. The caller holds s.mu.
+func (s *profileQueueSet) reachesLocked(from, target string) bool {
+	seen := map[string]bool{from: true}
+	pending := []string{from}
 	for len(pending) > 0 {
 		node := pending[len(pending)-1]
 		pending = pending[:len(pending)-1]
@@ -210,7 +238,7 @@ func (s *profileQueueSet) waitsForCaller(p *profileMessagePlan) bool {
 			if edge.from != node {
 				continue
 			}
-			if edge.to == caller {
+			if edge.to == target {
 				return true
 			}
 			if !seen[edge.to] {
@@ -650,9 +678,15 @@ func (r *profileMessageRun) beginQueued() {
 }
 
 // BeginWait records that one more call is blocked on this message until the returned
-// function is called.
-func (r *profileMessageRun) BeginWait() func() {
-	return r.plan.resolver.profileQueues.beginWait(r.plan.edge())
+// function is called. A wait that would close a loop of profiles each blocked on the next (the
+// target is blocked, directly or through others, on the caller) is refused with
+// native.ErrProfileCycle and records nothing: it could only end by timeout.
+func (r *profileMessageRun) BeginWait() (func(), error) {
+	end, ok := r.plan.resolver.profileQueues.tryBeginWait(r.plan.edge())
+	if !ok {
+		return nil, native.ErrProfileCycle
+	}
+	return end, nil
 }
 
 // EndStartWait ends the wait the sending call itself held from the start.

@@ -214,8 +214,9 @@ type SubagentRunTranscriptRequest struct {
 
 // SubagentRun is one sub-agent run of a profile as a peer sees it: ids, the agent, the state and
 // when it ran, never a folder of this server. ID is the native id; RemoteRunID is the "rr_..." id
-// of a run this server started for a remote and still knows (it is lost with a restart). Status is
-// one of the seven run states. The current input tokens are in the run's own summary, not here.
+// of a run this server started for a remote and still knows (a restart keeps it only for a profile
+// that keeps its runs on disk, persist_runs). Status is one of the seven run states. The current
+// input tokens are in the run's own summary, not here.
 type SubagentRun struct {
 	ID          string     `json:"id"`
 	RemoteRunID string     `json:"remote_run_id,omitempty"`

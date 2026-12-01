@@ -125,33 +125,47 @@ func (p *profileMessageTool) waitFor(arguments map[string]any, execution tools.E
 }
 
 // beginProfileMessageWaits marks the owner's run as blocked on the profile_message handles
-// an async wait is about to wait for (the named ones, or all of its live ones).
-func (h *AsyncHost) beginProfileMessageWaits(owner string, ids []string) func() {
+// an async wait is about to wait for (the named ones, or all of its live ones); a message that
+// has ended blocks nobody. When one of the waits would close a loop of profiles each blocked on
+// the next it returns ErrProfileCycle, and the waits it already recorded are ended first.
+func (h *AsyncHost) beginProfileMessageWaits(owner string, ids []string) (func(), error) {
 	if len(ids) == 0 {
 		list, err := h.manager.List(asyncmgr.ListQuery{Owner: owner, State: "active", Kind: asyncKindProfileMessage, Limit: h.Config().ListMaxLimit})
 		if err != nil {
-			return func() {}
+			return func() {}, nil
 		}
 		for _, item := range list.Items {
 			ids = append(ids, item.ID)
 		}
 	}
 	var ends []func()
-	for _, id := range ids {
-		blocker, ok := h.profileMessageRun(id).(ProfileMessageBlocker)
-		if !ok {
-			continue
-		}
-		if _, err := h.manager.Status(owner, id); err != nil {
-			continue
-		}
-		ends = append(ends, blocker.BeginWait())
-	}
-	return func() {
+	endAll := func() {
 		for _, end := range ends {
 			end()
 		}
 	}
+	for _, id := range ids {
+		run := h.profileMessageRun(id)
+		blocker, ok := run.(ProfileMessageBlocker)
+		if !ok {
+			continue
+		}
+		select {
+		case <-run.Done():
+			continue
+		default:
+		}
+		if _, err := h.manager.Status(owner, id); err != nil {
+			continue
+		}
+		end, err := blocker.BeginWait()
+		if err != nil {
+			endAll()
+			return nil, err
+		}
+		ends = append(ends, end)
+	}
+	return endAll, nil
 }
 
 // runHandle sends the message as a handle of the async manager and blocks up to wait_ms

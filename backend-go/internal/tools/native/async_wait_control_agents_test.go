@@ -167,14 +167,22 @@ func TestProfileMessageUserReleaseKeepsTheMessageGoing(t *testing.T) {
 	}
 }
 
-// blockerRun is a message run that counts the waits it is told about.
+// blockerRun is a message run that counts the waits it is told about, and the ones that end.
+// With refuse set it refuses every wait as a loop of blocked profiles.
 type blockerRun struct {
 	*controlRun
-	begun, ended atomic.Int32
+	refuse                bool
+	begun, ended, waitEnd atomic.Int32
 }
 
-func (r *blockerRun) BeginWait() func() { r.begun.Add(1); return func() {} }
-func (r *blockerRun) EndStartWait()     { r.ended.Add(1) }
+func (r *blockerRun) BeginWait() (func(), error) {
+	r.begun.Add(1)
+	if r.refuse {
+		return nil, ErrProfileCycle
+	}
+	return func() { r.waitEnd.Add(1) }, nil
+}
+func (r *blockerRun) EndStartWait() { r.ended.Add(1) }
 
 func TestProfileMessageUserReleaseEndsTheSendersStartWait(t *testing.T) {
 	f := newProfileMessageHandleFixture(t, nil, nil)

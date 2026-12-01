@@ -326,6 +326,33 @@ func (m *SubagentManager) Retains(identity any) bool {
 	return !m.closed && m.runs[run.id] == run
 }
 
+// RestoredRemoteRun is a run the manager restored from its manifest that the remote API started:
+// the remote run id it was given, its local id, its owner (the session key), and its identity
+// (see Retains).
+type RestoredRemoteRun struct {
+	RemoteID, ID, Owner string
+	Identity            any
+}
+
+// RestoredRemoteRuns lists the runs restored from the manifests (persist_runs) that a remote caller
+// started and whose manifest names the remote run id, so the remote API can find them by that id
+// again after a restart. A run this process started is not listed: it was recorded when it started.
+func (m *SubagentManager) RestoredRemoteRuns() []RestoredRemoteRun {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil
+	}
+	var runs []RestoredRemoteRun
+	for _, run := range m.runs {
+		// id, owner, caller and remoteID never change after the run is built.
+		if run.restored && run.caller != "" && run.remoteID != "" {
+			runs = append(runs, RestoredRemoteRun{RemoteID: run.remoteID, ID: run.id, Owner: run.owner, Identity: run})
+		}
+	}
+	return runs
+}
+
 // SetOnDropped makes the manager call fn with the identity of each run keep_finished drops, after
 // the manager releases its lock. A later call replaces the earlier one.
 func (m *SubagentManager) SetOnDropped(fn func(identity any)) {
@@ -480,6 +507,9 @@ type subagentRun struct {
 	// caller is the remote caller the run was started for ("remote:<token id>"); "" for a
 	// local run. A remote resume may use only a run whose caller is its own.
 	caller string
+	// remoteID is the remote run id ("rr_…") the remote API minted for a run it started; "" for a
+	// local run. It is kept in the manifest, so the id names the run again after a restart.
+	remoteID string
 	// resumedConfig is the source's fingerprint; see subagentStore's ResumedConfig.
 	resumedConfig string
 	// tracked is set when the run lists its changed files (changes and a non-zero
@@ -650,7 +680,7 @@ func (r *subagentRun) manifest() subagentManifest {
 	return subagentManifest{
 		Tags: append([]string(nil), r.tags...), Version: subagentManifestVersion, ID: r.id, Owner: r.owner, Session: r.session, Root: r.root, Agent: r.agent, Task: r.task,
 		TimeoutMS: r.timeoutMS, State: r.state, Reason: r.reason, StartedAt: r.startedAt, EndedAt: r.endedAt,
-		Rounds: r.result.Rounds, Tokens: r.result.Tokens, Dir: r.dir, Cut: r.cut, Changes: r.changes, Files: append([]subagentFileChange(nil), r.files...), FilesOmitted: r.filesOmitted, Tracked: r.tracked, Worktree: r.worktreeCopy(), MCPProcesses: append([]mcpProcess(nil), r.mcpProcesses...), Sandbox: r.sandbox, Config: r.config, ResumedFrom: r.resumedFrom, ResumedConfig: r.resumedConfig, Caller: r.caller,
+		Rounds: r.result.Rounds, Tokens: r.result.Tokens, Dir: r.dir, Cut: r.cut, Changes: r.changes, Files: append([]subagentFileChange(nil), r.files...), FilesOmitted: r.filesOmitted, Tracked: r.tracked, Worktree: r.worktreeCopy(), MCPProcesses: append([]mcpProcess(nil), r.mcpProcesses...), Sandbox: r.sandbox, Config: r.config, ResumedFrom: r.resumedFrom, ResumedConfig: r.resumedConfig, Caller: r.caller, RemoteID: r.remoteID,
 		Depth: r.depth, ChainDepth: r.chainDepth, Lineage: append([]string(nil), r.lineage...),
 	}
 }
@@ -669,7 +699,7 @@ func restoredSubagentRun(manifest subagentManifest, store *subagentStore) *subag
 		cancel: cancel, ctx: ctx, done: done, state: manifest.State, reason: manifest.Reason, cut: manifest.Cut, changes: manifest.Changes, files: manifest.Files, filesOmitted: manifest.FilesOmitted, tracked: manifest.Tracked,
 		isolated: manifest.Worktree != nil, worktree: manifest.Worktree,
 		dir: manifest.Dir, result: SubagentResult{Rounds: manifest.Rounds, Tokens: manifest.Tokens},
-		store: store, restored: true, config: manifest.Config, resumedFrom: manifest.ResumedFrom, sandbox: manifest.Sandbox, resumedConfig: manifest.ResumedConfig, caller: manifest.Caller,
+		store: store, restored: true, config: manifest.Config, resumedFrom: manifest.ResumedFrom, sandbox: manifest.Sandbox, resumedConfig: manifest.ResumedConfig, caller: manifest.Caller, remoteID: manifest.RemoteID,
 		configNote: configNoteFor(resumeStart{from: manifest.ResumedFrom, config: manifest.ResumedConfig}, manifest.Config),
 		// The depths are kept for what reads the run; its lineage is not restored, so no stop
 		// cascade (CancelUnmanagedLineage) matches a run that is not going.
@@ -765,6 +795,8 @@ type subagentStart struct {
 	sandbox string
 	// caller is the remote caller of the run; see subagentRun.caller.
 	caller string
+	// remoteID is the remote run id of the run; see subagentRun.remoteID.
+	remoteID string
 	// resumedConfig is the source's fingerprint; see subagentRun.resumedConfig.
 	resumedConfig string
 	// seed is the source transcript the run's folder starts from; see SubagentRequest.Seed.
@@ -970,6 +1002,7 @@ func (m *SubagentManager) start(spec subagentStart) (*subagentRun, error) {
 		resumedFrom:   spec.resumedFrom,
 		sandbox:       spec.sandbox,
 		caller:        spec.caller,
+		remoteID:      spec.remoteID,
 		resumedConfig: spec.resumedConfig,
 		startedAt:     m.now(),
 		countedWriter: spec.writerReserved,

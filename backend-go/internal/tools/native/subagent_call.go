@@ -274,6 +274,7 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 		resumedFrom:    from.from,
 		sandbox:        sandboxName,
 		caller:         remoteCallerOf(ctx),
+		remoteID:       remoteRunIDOf(ctx),
 		resumedConfig:  from.config,
 		seed:           from.seed,
 		async:          handle,

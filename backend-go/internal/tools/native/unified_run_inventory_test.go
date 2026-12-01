@@ -77,6 +77,7 @@ var subagentStartInventory = []runInventoryField{
 	{"resumedFrom", "registry"},
 	{"sandbox", "caller"},
 	{"caller", "caller"},
+	{"remoteID", "registry"}, // T-104 AGENT-10: the remote run id, kept in the manifest beside caller
 	{"resumedConfig", "registry"},
 	{"seed", "spec"},
 }

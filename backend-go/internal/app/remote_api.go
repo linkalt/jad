@@ -28,8 +28,9 @@ type remoteBackend struct {
 	// the runs started from then on (a live server.remote_api reload), a running one keeps its own.
 	runTimeout *atomic.Int64
 	// runs maps the remote run ids of the sub-agent runs this backend started ("rr_…") to the
-	// local runs ("sub_…"). It lives in memory with the backend, so a restarted server does not
-	// know the runs of the one before (see DECISIONS.md, remote resume).
+	// local runs ("sub_…"). It lives in memory with the backend; a restarted server knows the runs
+	// of the one before only when their manager keeps manifests (persist_runs), which record the
+	// remote id (recordRestored).
 	runs *remoteRunIndex
 }
 
@@ -73,6 +74,11 @@ func newRemoteRunIndex() *remoteRunIndex {
 func (i *remoteRunIndex) record(remoteID string, ref remoteRunRef) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	i.recordLocked(remoteID, ref)
+}
+
+// recordLocked is record; the caller holds mu.
+func (i *remoteRunIndex) recordLocked(remoteID string, ref remoteRunRef) {
 	i.runs[remoteID] = ref
 	i.byLocal[ref.identity] = remoteID
 	i.byID[ref.local] = remoteIDEntry{remoteID, ref.identity}
@@ -135,6 +141,20 @@ func (i *remoteRunIndex) remoteIDOf(local string) string {
 		return entry.remoteID
 	}
 	return local
+}
+
+// recordIfAbsent records ref under remoteID as record does, unless the run is already recorded or
+// remoteID already names a run; it reports whether it recorded.
+func (i *remoteRunIndex) recordIfAbsent(remoteID string, ref remoteRunRef) bool {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	_, known := i.byLocal[ref.identity]
+	_, taken := i.runs[remoteID]
+	if known || taken {
+		return false
+	}
+	i.recordLocked(remoteID, ref)
+	return true
 }
 
 // lookup is the run a remote id names, only when the run belongs to session: the same id sent to
@@ -488,6 +508,9 @@ func (b remoteBackend) StartSubagent(ctx context.Context, request remoteapi.Suba
 	if request.Resume != "" {
 		// The remote run id names a local run this backend started; the local resume checks
 		// that the caller owns it. A run another session started is unknown, as it is locally.
+		// A run a remote caller started before a restart is known by its id again once its manager
+		// has restored it (persist_runs); the identity check stays the local resume's.
+		b.recordRestored(b.resolver.sharedSubagentManager(config))
 		ref, ok := b.runs.lookup(request.Resume, sessionKey(resolved.Reference, resolved.Profile))
 		if !ok {
 			return nil, &remoteapi.Refusal{Code: "unknown_run", Message: "No sub-agent run " + request.Resume + " in this session"}
@@ -509,6 +532,9 @@ func (b remoteBackend) StartSubagent(ctx context.Context, request remoteapi.Suba
 	// The caller is the token the request authenticated as (handleStart sets it), never a value
 	// from the body; the resume branch reads it and nothing else does.
 	runCtx = native.WithRemoteCaller(runCtx, request.Caller)
+	// The run's manifest keeps the remote id with the caller, so after a restart the id names the
+	// run again (recordRestored); a run that keeps no manifest is forgotten with the process.
+	runCtx = native.WithRemoteRunID(runCtx, request.RunID)
 	execution := tools.ExecutionContext{
 		WorkspaceRoot:   config.WorkingDir,
 		SessionDir:      config.StateDir,
@@ -532,10 +558,7 @@ func (b remoteBackend) StartSubagent(ctx context.Context, request remoteapi.Suba
 		// The hook goes in before the run is recorded, so a prune after this point is forgotten by
 		// the hook.
 		manager := b.resolver.sharedSubagentManager(config)
-		if manager != nil {
-			manager.SetOnDropped(b.runs.forget)
-			manager.SetOnClosed(func() { b.runs.forgetManager(manager) })
-		}
+		b.watch(manager)
 		if afterRemoteObserved != nil {
 			afterRemoteObserved()
 		}
@@ -556,6 +579,37 @@ func (b remoteBackend) StartSubagent(ctx context.Context, request remoteapi.Suba
 	case <-ctx.Done():
 		cancel()
 		return nil, ctx.Err()
+	}
+}
+
+// watch makes manager tell the index about the runs it drops and about its close, so no entry
+// outlives its run. It goes in before a run of manager is recorded.
+func (b remoteBackend) watch(manager *native.SubagentManager) {
+	if manager == nil {
+		return
+	}
+	manager.SetOnDropped(b.runs.forget)
+	manager.SetOnClosed(func() { b.runs.forgetManager(manager) })
+}
+
+// recordRestored records the runs manager restored from its manifests (persist_runs) that a remote
+// caller started, under the remote ids their manifests keep, so a resume or a read by that id after
+// a restart finds them as it finds a run this process started. A run already recorded, or an id that
+// already names a run, is left as it is. As for a start, the hooks go in first and a run the manager
+// dropped meanwhile is forgotten again; the index lock is never held across a manager call.
+func (b remoteBackend) recordRestored(manager *native.SubagentManager) {
+	if manager == nil {
+		return
+	}
+	restored := manager.RestoredRemoteRuns()
+	if len(restored) == 0 {
+		return
+	}
+	b.watch(manager)
+	for _, run := range restored {
+		if b.runs.recordIfAbsent(run.RemoteID, remoteRunRef{local: run.ID, session: run.Owner, identity: run.Identity, manager: manager}) && !manager.Retains(run.Identity) {
+			b.runs.forget(run.Identity)
+		}
 	}
 }
 

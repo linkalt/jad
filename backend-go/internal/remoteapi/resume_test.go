@@ -26,6 +26,12 @@ func TestSubagentStartForwardsResumeAndTheTokensCaller(t *testing.T) {
 	if got := f.backend.subs[0].Caller; got != "remote:build" {
 		t.Fatalf("the backend got caller %q, want the token's remote:build (never the body's)", got)
 	}
+	// The backend gets the id this server minted for the new run, not the source's: a backend that
+	// keeps run manifests records it, so the id names the new run again after a restart, when this
+	// server, which keeps its ids in memory, no longer knows it.
+	if got := f.backend.subs[0].RunID; got != body["id"] || got == "rr_0123456789abcdef" || !runIDPattern.MatchString(got) {
+		t.Fatalf("the backend got run id %q, want the minted %v", got, body["id"])
+	}
 }
 
 // resume is for subagents only: a message that names it is refused before the backend.

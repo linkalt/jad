@@ -72,6 +72,10 @@ type subagentManifest struct {
 	// Caller is the remote caller the run was started for; empty for a local run. A remote
 	// resume after a restart still checks it.
 	Caller string `json:"caller,omitempty"`
+	// RemoteID is the remote run id ("rr_…") the remote API minted for the run it started; empty
+	// for a local run, and in a manifest written before it existed. With Caller it lets a remote
+	// resume after a restart name the run by that id (SubagentManager.RestoredRemoteRuns).
+	RemoteID string `json:"remote_id,omitempty"`
 	// Server is the process that last wrote the manifest. A manifest without it comes
 	// from a version that did not record one and is treated as owned by no live server.
 	Server *serverIdentity `json:"server,omitempty"`

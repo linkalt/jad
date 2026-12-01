@@ -322,9 +322,10 @@ type ProfileMessageModel interface {
 
 // ProfileMessageBlocker is implemented by a run that tracks who is blocked on it, so loops
 // of blocked profiles can be refused. BeginWait is for a later call that blocks on the
-// message (the async tool's wait); EndStartWait ends the wait the sending call held.
+// message (the async tool's wait): it returns ErrProfileCycle, and records nothing, when the
+// wait would close such a loop. EndStartWait ends the wait the sending call held.
 type ProfileMessageBlocker interface {
-	BeginWait() (end func())
+	BeginWait() (end func(), err error)
 	EndStartWait()
 }
 

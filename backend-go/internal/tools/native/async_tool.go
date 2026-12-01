@@ -211,10 +211,25 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 			res.Msg = msg
 			return res, nil
 		}
+		effectiveWait := cfg.WaitDuration(waitMs)
+		// Only a wait that blocks is a wait edge: a poll (wait_ms 0) returns at once and closes no
+		// loop. A blocking wait that would close one is refused before anything of it starts.
+		endWaits := func() {}
+		if effectiveWait > 0 {
+			var err error
+			if endWaits, err = host.beginProfileMessageWaits(owner, ids); err != nil {
+				code, msg := "async_wait_failed", err.Error()
+				if errors.Is(err, ErrProfileCycle) {
+					code, msg = "profile_cycle", "This wait would form a cycle: a profile it waits for is itself blocked, directly or through others, on this one, so it could only end by timeout"
+				}
+				res := tools.ExecutionErrorResult(callID, tools.StatusError, code, msg)
+				res.Msg = msg
+				return res, nil
+			}
+		}
 		if execution.WaitControl != nil && messages != "" {
 			execution.WaitControl.PublishMessages(callID, messages)
 		}
-		effectiveWait := cfg.WaitDuration(waitMs)
 		canStop := cfg.WaitingConversation.Enabled &&
 			execution.WaitControl != nil &&
 			effectiveWait > 0 &&
@@ -260,7 +275,6 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 				}()
 			}
 		}
-		endWaits := host.beginProfileMessageWaits(owner, ids)
 		result, err := manager.WaitWithRelease(ctx, owner, ids, effectiveWait, releaseCh, onWait)
 		endWaits()
 		if stopForwarder != nil {

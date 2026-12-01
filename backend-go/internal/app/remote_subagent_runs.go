@@ -70,6 +70,9 @@ func (b remoteBackend) subagentRunsView(request remoteapi.SubagentRunsRequest) (
 		// The first read after a start loads the profile's manifests (and marks the runs the last
 		// process left going as lost), so a persisted run is listed before any new one starts.
 		view.manager = b.resolver.sharedSubagentManager(config)
+		// The remote ids of the restored runs a remote caller started name them again, as a
+		// resume by that id finds them.
+		b.recordRestored(view.manager)
 	case request.ExposeEphemeral:
 		view.manager = b.resolver.existingSubagentManager(view.storage)
 	default:
