@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -541,5 +542,111 @@ func TestResetRemovesTheBackupOfAnAppendLimit(t *testing.T) {
 	}
 	if _, err := os.Stat(backup); !os.IsNotExist(err) {
 		t.Fatalf("the backup survived the reset (%v)", err)
+	}
+}
+
+func setBackupRecordLimit(t *testing.T, limit int64) {
+	t.Helper()
+	previous := backupRecordLimit
+	backupRecordLimit = limit
+	t.Cleanup(func() { backupRecordLimit = previous })
+}
+
+// userLineOfSize is a user record of exactly size bytes, newline included.
+func userLineOfSize(t *testing.T, size int) string {
+	t.Helper()
+	base := len(userLine(""))
+	if size < base {
+		t.Fatalf("size %d is below the %d bytes of an empty record", size, base)
+	}
+	line := userLine(strings.Repeat("x", size-base))
+	if len(line) != size {
+		t.Fatalf("record is %d bytes, want %d", len(line), size)
+	}
+	return line
+}
+
+func TestBackupTranscriptAppendLimitRefusesOversizedRecords(t *testing.T) {
+	const limit = 200
+	setBackupRecordLimit(t, limit)
+	good := turnLines(1, 1)
+	big := userLineOfSize(t, limit+1)
+	cases := []struct {
+		name             string
+		existing, source string
+		file             int
+		offset           int64
+		joined           bool
+		wantInError      string
+	}{
+		{"line in the existing backup", good + big, turnLines(3, 3), 0, int64(len(good)), false, "messages.backup.jsonl: record at byte " + fmt.Sprint(len(good)) + " exceeds the 200-byte limit"},
+		{"line in the transcript", good, turnLines(3, 3) + big, 1, int64(len(turnLines(3, 3))), false, "messages.jsonl: record at byte " + fmt.Sprint(len(turnLines(3, 3))) + " exceeds the 200-byte limit"},
+		{"unterminated last line joined to the first line", good + strings.TrimSuffix(userLineOfSize(t, 120), "\n"), userLineOfSize(t, 120), 0, int64(len(good)), true, "messages.backup.jsonl: record at byte " + fmt.Sprint(len(good)) + " has no newline, so it is joined to the first line of "},
+		{"line over many reader buffers", good + strings.Repeat("y", 50000) + "\n", turnLines(3, 3), 0, int64(len(good)), false, "exceeds the 200-byte limit"},
+		{"line without any newline", good + strings.Repeat("y", 50000), turnLines(3, 3), 0, int64(len(good)), false, "exceeds the 200-byte limit"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source, backup := backupFiles(t, &tc.existing, tc.source)
+			err := backupTranscript(source, backup, "append", 1, DurabilityProcess)
+			var recordErr *BackupRecordError
+			if !errors.As(err, &recordErr) {
+				t.Fatalf("error = %v, want a *BackupRecordError", err)
+			}
+			if recordErr.Kind != BackupRecordTooLarge || recordErr.Limit != limit || recordErr.File != tc.file || recordErr.Offset != tc.offset || (recordErr.JoinedTo != "") != tc.joined {
+				t.Fatalf("error = %+v", recordErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantInError) || (tc.joined && !strings.HasSuffix(err.Error(), "messages.jsonl, which exceeds the 200-byte limit")) {
+				t.Fatalf("error = %q, want it to contain %q", err, tc.wantInError)
+			}
+			if got := readTestFile(t, backup); got != tc.existing {
+				t.Fatalf("the backup was changed")
+			}
+			if got := readTestFile(t, source); got != tc.source {
+				t.Fatalf("the transcript was changed")
+			}
+			assertNoBackupTemporaries(t, filepath.Dir(backup))
+		})
+	}
+}
+
+func TestBackupTranscriptAppendLimitRecordLimitBoundary(t *testing.T) {
+	const limit = 200
+	setBackupRecordLimit(t, limit)
+	for _, size := range []int{limit, limit + 1} {
+		source, backup := backupFiles(t, text(turnLines(1, 1)), userLineOfSize(t, size))
+		err := backupTranscript(source, backup, "append", 5, DurabilityProcess)
+		if size == limit {
+			if err != nil {
+				t.Fatalf("a record of %d bytes: %v", size, err)
+			}
+			continue
+		}
+		var recordErr *BackupRecordError
+		if !errors.As(err, &recordErr) || recordErr.Kind != BackupRecordTooLarge {
+			t.Fatalf("a record of %d bytes: error = %v", size, err)
+		}
+	}
+	// An unterminated record at the limit is read whole.
+	source, backup := backupFiles(t, text(""), strings.TrimSuffix(userLineOfSize(t, limit), "\n"))
+	if err := backupTranscript(source, backup, "append", 5, DurabilityProcess); err != nil {
+		t.Fatalf("an unterminated record under the limit: %v", err)
+	}
+}
+
+func TestBackupTranscriptAppendLimitKeepsRecordsLongerThanReaderBuffer(t *testing.T) {
+	setBackupRecordLimit(t, 1<<20)
+	long := userLineOfSize(t, 16<<10)
+	crlf := strings.TrimSuffix(userLineOfSize(t, 9000), "\n") + "\r\n"
+	existing := turnLines(1, 1) + long + assistantLine("a2")
+	sourceText := crlf + assistantLine("a3") + userLine("u4")
+	source, backup := backupFiles(t, &existing, sourceText)
+	if err := backupTranscript(source, backup, "append", 2, DurabilityProcess); err != nil {
+		t.Fatal(err)
+	}
+	// Four user turns, two kept: the cut is at the CRLF record, at its exact byte.
+	want := crlf + assistantLine("a3") + userLine("u4")
+	if got := readTestFile(t, backup); got != want {
+		t.Fatalf("backup = %d bytes, want %d bytes", len(got), len(want))
 	}
 }

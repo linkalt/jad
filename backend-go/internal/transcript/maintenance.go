@@ -634,6 +634,54 @@ func (w *backupTurnWindow) cut() (start backupTurnStart, ok bool) {
 	return w.starts[w.turns%len(w.starts)], true
 }
 
+// maxBackupRecordBytes is the largest record, newline included, that the backup scan
+// reads. A longer one is refused as soon as the scan sees it, without reading the rest.
+const maxBackupRecordBytes = 64 << 20
+
+// backupRecordLimit is the limit in force; tests lower it.
+var backupRecordLimit int64 = maxBackupRecordBytes
+
+// BackupRecordErrorKind says why a record of the backup is refused.
+type BackupRecordErrorKind int
+
+const (
+	// BackupRecordInvalidJSON: the record is not a JSON object.
+	BackupRecordInvalidJSON BackupRecordErrorKind = iota
+	// BackupRecordTooLarge: the record is longer than Limit bytes.
+	BackupRecordTooLarge
+)
+
+// BackupRecordError is a record of the backup (or of the transcript it is appended to)
+// that stops the append. File is 0 for the existing backup and 1 for the transcript;
+// Offset is the byte where the record starts in that file; JoinedTo names the transcript
+// when the record is the backup's unterminated last line joined to the transcript's first
+// line. Limit is set for BackupRecordTooLarge, Cause for BackupRecordInvalidJSON.
+type BackupRecordError struct {
+	Path     string
+	File     int
+	Offset   int64
+	JoinedTo string
+	Kind     BackupRecordErrorKind
+	Limit    int64
+	Cause    error
+}
+
+func (e *BackupRecordError) Error() string {
+	joined := e.JoinedTo != ""
+	if e.Kind == BackupRecordTooLarge {
+		if joined {
+			return fmt.Sprintf("%s: record at byte %d has no newline, so it is joined to the first line of %s, which exceeds the %d-byte limit", e.Path, e.Offset, e.JoinedTo, e.Limit)
+		}
+		return fmt.Sprintf("%s: record at byte %d exceeds the %d-byte limit", e.Path, e.Offset, e.Limit)
+	}
+	if joined {
+		return fmt.Sprintf("%s: record at byte %d has no newline, so it is joined to the first line of %s, which is not a JSON object: %v", e.Path, e.Offset, e.JoinedTo, e.Cause)
+	}
+	return fmt.Sprintf("%s: record at byte %d is not a JSON object: %v", e.Path, e.Offset, e.Cause)
+}
+
+func (e *BackupRecordError) Unwrap() error { return e.Cause }
+
 // backupLine is a line of the backup as it will be written: the existing backup followed
 // by the transcript. A line that does not end with a newline is joined to the first line of
 // whatever follows it, so it is only known once that follows. file and offset say where the
@@ -658,10 +706,7 @@ func (l backupLine) observe(window *backupTurnWindow) error {
 	}
 	fields, err := objectFields(trimmed)
 	if err != nil {
-		if l.joinedTo != "" {
-			return fmt.Errorf("%s: record at byte %d has no newline, so it is joined to the first line of %s, which is not a JSON object: %w", l.path, l.offset, l.joinedTo, err)
-		}
-		return fmt.Errorf("%s: record at byte %d is not a JSON object: %w", l.path, l.offset, err)
+		return &BackupRecordError{Path: l.path, File: l.file, Offset: l.offset, JoinedTo: l.joinedTo, Kind: BackupRecordInvalidJSON, Cause: err}
 	}
 	if roleRaw, ok := fieldValue(fields, "role"); ok {
 		steered, marked := fieldValue(fields, SessionInputSteerField)
@@ -699,11 +744,35 @@ func scanBackupTurns(path string, file int, window *backupTurnWindow, carry *bac
 	defer input.Close()
 	reader := bufio.NewReader(input)
 	rest = carry
+	limit := backupRecordLimit
 	for first := true; ; first = false {
-		line, readErr := reader.ReadBytes('\n')
+		// One record: ReadSlice returns pieces of the reader's buffer, each copied before the
+		// next call, and the size is checked before a piece is kept, so a record longer than
+		// the limit is never held.
+		var line []byte
+		var readErr error
+		joined := first && carry != nil
+		for {
+			var chunk []byte
+			chunk, readErr = reader.ReadSlice('\n')
+			held := int64(len(line) + len(chunk))
+			if joined {
+				held += int64(len(carry.data))
+			}
+			if held > limit {
+				if joined {
+					return 0, nil, &BackupRecordError{Path: carry.path, File: carry.file, Offset: carry.offset, JoinedTo: path, Kind: BackupRecordTooLarge, Limit: limit}
+				}
+				return 0, nil, &BackupRecordError{Path: path, File: file, Offset: size, Kind: BackupRecordTooLarge, Limit: limit}
+			}
+			line = append(line, chunk...)
+			if !errors.Is(readErr, bufio.ErrBufferFull) {
+				break
+			}
+		}
 		if len(line) > 0 {
 			current := backupLine{data: line, file: file, offset: size, path: path}
-			if first && carry != nil {
+			if joined {
 				current = *carry
 				current.data = append(append([]byte(nil), carry.data...), line...)
 				current.joinedTo = path
