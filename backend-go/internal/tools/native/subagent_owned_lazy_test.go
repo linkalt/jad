@@ -107,12 +107,29 @@ func buildOwnedFixture(t *testing.T, ownerLoads bool, settings sessionfs.NativeS
 
 func (f *ownedFixture) child(t *testing.T, agent string) *tools.Catalog {
 	t.Helper()
-	before := len(f.launcher.requests)
-	subagentCall(t, f.owner, `{"task":"x","agent":"`+agent+`"}`)
-	if len(f.launcher.requests) != before+1 {
+	return f.childUnder(t, agent, nil).Tools
+}
+
+// childUnder runs agent from a run whose ceiling (ExecutionContext.Deny) is deny and returns the
+// request the launcher got.
+func (f *ownedFixture) childUnder(t *testing.T, agent string, deny []string) SubagentRequest {
+	t.Helper()
+	return launchUnder(t, f.owner, f.launcher, agent, deny)
+}
+
+// launchUnder calls the subagent tool of catalog for agent from a run that denies deny and returns
+// the request launcher got.
+func launchUnder(t *testing.T, catalog *tools.Catalog, launcher *fakeLauncher, agent string, deny []string) SubagentRequest {
+	t.Helper()
+	before := len(launcher.requests)
+	call, _ := json.Marshal(map[string]string{"type": "function_call", "call_id": "call_9", "name": "subagent", "arguments": `{"task":"x","agent":"` + agent + `"}`})
+	if _, err := catalog.ExecuteFunctionCall(context.Background(), call, tools.ExecutionContext{WorkspaceRoot: "/work", SessionDir: "/sess", SessionKey: testSessionKey, Deny: deny}); err != nil {
+		t.Fatal(err)
+	}
+	if len(launcher.requests) != before+1 {
 		t.Fatalf("agent %s did not run", agent)
 	}
-	return f.launcher.requests[before].Tools
+	return launcher.requests[before]
 }
 
 func (f *ownedFixture) fired(t *testing.T, marker string) int {
@@ -217,6 +234,100 @@ func TestOwnedToolsetLazyToolsNeedTheLoader(t *testing.T) {
 	onlyNative.DenyTools = []string{sessionfs.LoadToolName}
 	if _, err := newSubagentTool(subagentSettings(onlyNative), nil, map[string]subagentToolset{searchToolset: toolset}, &fakeLauncher{}, nil, nil); err == nil || !strings.Contains(err.Error(), "only lazy tools of its toolset") {
 		t.Errorf("an allow list of only a lazy extension tool with load_tool denied: %v, want a load error", err)
+	}
+}
+
+// A deny of load_tool by a run above the child (its inherited ceiling) takes the owned lazy tools with
+// the loader for that call: neither a direct call nor load_tool reaches them. A ceiling that denies the
+// lazy tool itself leaves the loader, which cannot run it. Without a ceiling the same agent runs it.
+func TestOwnedToolsetLazyToolsGoWithAnInheritedDenyOfTheLoader(t *testing.T) {
+	f, err := buildOwnedFixture(t, true, subagentSettings(toolsetAgent("wide")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := f.childUnder(t, "wide", []string{sessionfs.LoadToolName})
+	child := run.Tools
+	if child.Has(sessionfs.LoadToolName) || child.Has(ownedFetchName) || !child.Has(ownedSearchName) {
+		t.Fatalf("under an inherited deny of load_tool the child's catalog = %v, want search and grep only", toolNames(child))
+	}
+	if run.Execution.RunTools(tools.Definition{Name: ownedFetchName}) {
+		t.Error("the child's run tools still cover the owned lazy fetch")
+	}
+	if out := executeNamedCall(t, child, ownedFetchName, `{}`); !strings.Contains(out, "unknown_tool") || f.fetchCalls != 0 {
+		t.Errorf("a direct call of the lazy fetch = %s (ran %d), want unknown_tool", out, f.fetchCalls)
+	}
+
+	child = f.childUnder(t, "wide", []string{"mcp:docs:fetch"}).Tools
+	if !child.Has(sessionfs.LoadToolName) || child.Has(ownedFetchName) {
+		t.Fatalf("under an inherited deny of the fetch the child's catalog = %v, want load_tool and no fetch", toolNames(child))
+	}
+	if out := executeThroughLoadTool(t, child, "mcp:docs:fetch", `{}`); strings.Contains(out, "toolset fetch ran") || f.fetchCalls != 0 {
+		t.Errorf("load_tool run of a denied fetch = %s (ran %d), want refused", out, f.fetchCalls)
+	}
+
+	child = f.child(t, "wide")
+	if out := executeThroughLoadTool(t, child, "mcp:docs:fetch", `{}`); !strings.Contains(out, "toolset fetch ran") || f.fetchCalls != 1 {
+		t.Errorf("load_tool run of fetch without a ceiling = %s (ran %d), want one run", out, f.fetchCalls)
+	}
+}
+
+// An agent of a toolset that owns its lazy tools gets its own load_tool only for a lazy tool it can
+// run or when its allow list names load_tool: an unrestricted agent with no lazy tool gets no empty
+// loader (and counts none as a tool to use), an allow list of only load_tool is a usable agent, a deny
+// of load_tool refuses that list, and an explicit empty allow still means no tools. A toolset that does
+// not own its lazy tools keeps the old rule: load_tool alone is no tool of its own.
+func TestOwnedToolsetLoaderNeedsALazyToolOrAnExplicitAllow(t *testing.T) {
+	build := func(owned *ownedLoadTool, native []tools.Tool, deny []string, agents ...sessionfs.NativeSubagentAgent) (*tools.Catalog, *fakeLauncher, error) {
+		settings := subagentSettings(agents...)
+		settings.DenyTools = deny
+		launcher := &fakeLauncher{}
+		hook := NewSubagentMCP(sessionfs.HooksSettings{}, "")
+		tool, err := newSubagentTool(settings, nil, map[string]subagentToolset{searchToolset: {native: native, owned: owned}}, launcher, hook, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := hook.BindToolsets(nil, map[string]ToolsetMCP{searchToolset: {Owned: owned != nil, Lazy: []string{"absent"}}}); err != nil {
+			return nil, nil, err
+		}
+		catalog, err := tools.NewCatalog([]tools.Tool{tool})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return catalog, launcher, nil
+	}
+	// The object form: an array that names only load_tool is a deprecated list that restricts nothing.
+	loaderOnly := func() sessionfs.NativeSubagentAgent {
+		agent := toolsetAgent("loader", sessionfs.LoadToolName)
+		agent.ToolsObject = true
+		return agent
+	}
+	owned := testOwnedLoadTool([]string{"absent"}, sessionfs.HooksSettings{})
+	bare := toolsetAgent("bare")
+	loader := loaderOnly()
+	empty := toolsetAgent("empty")
+	empty.Tools, empty.HasTools = []string{}, true
+	catalog, launcher, err := build(owned, withExecutors(t, readOnlyTool("grep")), nil, bare, loader, empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if child := launchUnder(t, catalog, launcher, "bare", nil).Tools; child.Has(sessionfs.LoadToolName) || !child.Has("grep") {
+		t.Errorf("an unrestricted agent with no lazy tool got %v, want grep and no load_tool", toolNames(child))
+	}
+	if child := launchUnder(t, catalog, launcher, "loader", nil).Tools; strings.Join(toolNames(child), ",") != sessionfs.LoadToolName {
+		t.Errorf("an allow list of only load_tool got %v, want load_tool", toolNames(child))
+	}
+	if child := launchUnder(t, catalog, launcher, "empty", nil).Tools; len(toolNames(child)) != 0 {
+		t.Errorf("an explicit empty allow got %v", toolNames(child))
+	}
+
+	if _, _, err := build(owned, nil, nil, toolsetAgent("bare")); err == nil || !strings.Contains(err.Error(), "agents.bare has no tool to use") {
+		t.Errorf("an unrestricted agent whose only tool would be an empty load_tool: %v, want no tool to use", err)
+	}
+	if _, _, err := build(owned, withExecutors(t, readOnlyTool("grep")), []string{sessionfs.LoadToolName}, loaderOnly()); err == nil || !strings.Contains(err.Error(), "agents.loader has no tool to use") {
+		t.Errorf("an allow list of only load_tool under a deny of it: %v, want no tool to use", err)
+	}
+	if _, _, err := build(nil, withExecutors(t, readOnlyTool("grep")), nil, loaderOnly()); err == nil || !strings.Contains(err.Error(), "agents.loader has no tool to use: its tools list and the profile's tools.deny leave none of the session's tools (enabled: grep)") {
+		t.Errorf("an allow list of only load_tool on a toolset that owns no lazy tools: %v, want the load error it had", err)
 	}
 }
 
@@ -357,6 +468,35 @@ func TestOwnedToolsetExtensionToolIsTheAgentsOwnThroughTheCatalogBuilder(t *test
 	got := script(scripterRun, "const a = await tools.web_search({query: 'go'});\nconst b = await tools.decide_systemone({});\nreturn a.status + ':' + a.content + '|' + b.status + ':' + b.summary;")
 	if !strings.Contains(got, "ok:1. Owned search hit") || strings.Contains(got, "not allowed") || searches.Load() != 2 {
 		t.Errorf("scripter's script = %s (searches %d), want web_search run and decide_systemone not refused by the owner's allow", got, searches.Load())
+	}
+	searchScript := "const a = await tools.web_search({query: 'go'});\nreturn a.status + ':' + a.summary;"
+	// The toolset's script bridge is narrowed only by the run's own tools: a run without them reaches nothing.
+	unnarrowed := scripterRun
+	unnarrowed.Execution.RunTools = nil
+	if got := script(unnarrowed, searchScript); !strings.Contains(got, "tool web_search not allowed") || searches.Load() != 2 {
+		t.Errorf("a script of a run without RunTools = %s (searches %d), want web_search refused", got, searches.Load())
+	}
+	// A run above the child that denies load_tool takes web_search for the call: no direct call, no
+	// loader, no script. One that denies web_search keeps the loader, which cannot run it.
+	run := launchUnder(t, catalog, launcher, "scripter", []string{sessionfs.LoadToolName})
+	if run.Tools.Has(sessionfs.LoadToolName) || run.Tools.Has("web_search") || !run.Tools.Has("tool_smith") {
+		t.Errorf("scripter's catalog under an inherited deny of load_tool = %v, want tool_smith and decide_systemone", toolNames(run.Tools))
+	}
+	if out := executeNamedCall(t, run.Tools, "web_search", `{"query":"go"}`); !strings.Contains(out, "unknown_tool") {
+		t.Errorf("a direct call of web_search under an inherited deny of load_tool = %s, want unknown_tool", out)
+	}
+	if got := script(run, searchScript); !strings.Contains(got, "tool web_search not allowed") {
+		t.Errorf("a script under an inherited deny of load_tool reached web_search: %s", got)
+	}
+	run = launchUnder(t, catalog, launcher, "scripter", []string{"web_search"})
+	if !run.Tools.Has(sessionfs.LoadToolName) || run.Tools.Has("web_search") {
+		t.Errorf("scripter's catalog under an inherited deny of web_search = %v, want load_tool without web_search", toolNames(run.Tools))
+	}
+	if out := executeThroughLoadTool(t, run.Tools, "web_search", `{"query":"go"}`); strings.Contains(out, "Owned search hit") {
+		t.Errorf("load_tool ran web_search under an inherited deny of it: %s", out)
+	}
+	if got := script(run, searchScript); !strings.Contains(got, "tool web_search not allowed") {
+		t.Errorf("a script under an inherited deny of web_search reached it: %s", got)
 	}
 
 	for _, name := range []string{"hidden", "denied"} {

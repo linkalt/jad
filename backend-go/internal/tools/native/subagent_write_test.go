@@ -52,7 +52,7 @@ func TestSubagentAgentWithoutAToolsListGetsTheChangeToolsToo(t *testing.T) {
 // A tool that is not one of exec, tool_smith, subagent and profile_message is not a change tool: an agent
 // that has only such tools is a reader.
 func TestSubagentToolsThatAreNotChangeToolsLeaveAnAgentAReader(t *testing.T) {
-	built, err := newSubagentAgent(writerAgent("fixer", "read", "task"), nil, childNativePool(withExecutors(t, readOnlyTool("read"), writeTool("task"), writeTool("exec"))), true)
+	built, err := newSubagentAgent(writerAgent("fixer", "read", "task"), nil, childNativePool(withExecutors(t, readOnlyTool("read"), writeTool("task"), writeTool("exec"))), true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,10 +61,10 @@ func TestSubagentToolsThatAreNotChangeToolsLeaveAnAgentAReader(t *testing.T) {
 	}
 	// Nesting alone does not make an agent a writer: a child it starts that changes files is a call of the
 	// agent's own run. exec does, for an agent that is not read_only.
-	if built, err = newSubagentAgent(agentNamed("nester"), nil, childNativePool(withExecutors(t, readOnlyTool("read"))), true); err != nil || built.config.ChangesFiles() {
+	if built, err = newSubagentAgent(agentNamed("nester"), nil, childNativePool(withExecutors(t, readOnlyTool("read"))), true, false); err != nil || built.config.ChangesFiles() {
 		t.Fatalf("an agent that may only nest is a writer: %v", err)
 	}
-	if built, err = newSubagentAgent(agentNamed("any"), nil, childNativePool(withExecutors(t, readOnlyTool("read"), writeTool("exec"))), false); err != nil || !built.config.ChangesFiles() {
+	if built, err = newSubagentAgent(agentNamed("any"), nil, childNativePool(withExecutors(t, readOnlyTool("read"), writeTool("exec"))), false, false); err != nil || !built.config.ChangesFiles() {
 		t.Fatalf("an agent with exec is a reader: %v", err)
 	}
 }

@@ -188,8 +188,8 @@ func (s *subagentTool) startRunFrom(ctx context.Context, callID, task string, ar
 	// loses those tools for this call only, the agent's cached ones stay whole, and one no entry
 	// narrows is the very catalog it had. The fingerprint (catalog) stays the agent definition's: a
 	// caller's ceiling is inherited, like its model, so a resume from another caller does not report
-	// a changed definition.
-	childCatalog, narrowErr := childCatalog.WithoutDenied(execution.Deny)
+	// a changed definition. A toolset that owns its lazy tools loses them with a denied load_tool.
+	childCatalog, narrowErr := agent.owned.withoutDenied(childCatalog, execution.Deny)
 	if narrowErr != nil {
 		msg := "The agent's tools could not be narrowed by this run's tools.deny: " + narrowErr.Error()
 		res := tools.ExecutionErrorResult(callID, tools.StatusError, "subagent_unavailable", msg)

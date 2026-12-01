@@ -41,6 +41,18 @@ type ToolSmithNested struct {
 	available []tools.Tool
 	profile   sessionfs.ProfileToolSettings
 	lazy      []string
+	// needsRunTools is set for the bridge of a toolset that owns its lazy tools, which is bound
+	// without the owner's view: only a run's own tools (ExecutionContext.RunTools) narrow it, so a
+	// run without them reaches nothing (requireRunTools).
+	needsRunTools bool
+}
+
+// requireRunTools makes a script of a run without ExecutionContext.RunTools reach no tool. It is
+// called once, before the bridge's tools are offered to any run.
+func (n *ToolSmithNested) requireRunTools() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.needsRunTools = true
 }
 
 // Bind sets the tools a script may reach, the profile's tools block, and load_tool's lazy
@@ -71,6 +83,9 @@ func (n *ToolSmithNested) allowed(settings sessionfs.NativeToolSmithSettings, de
 	}
 	n.mu.RLock()
 	defer n.mu.RUnlock()
+	if runTools == nil && n.needsRunTools {
+		return nil
+	}
 	excluded := sessionfs.NativeToolSmithExcludedTools()
 	var picked []tools.Tool
 	for _, name := range settings.Tools {

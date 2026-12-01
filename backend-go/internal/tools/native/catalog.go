@@ -226,9 +226,13 @@ func buildAgentToolsets(config sessionfs.SessionConfig, locks *PathLocks, resour
 			lazy, lazyEntries = tools.NewLazySet(entries, int(derived.NativeLoadTool.SummaryBytes), nil), nil
 			derived.ProfileTools = sessionfs.ProfileToolSettings{Restricted: len(config.ProfileTools.Deny) > 0, Deny: config.ProfileTools.Deny}
 		}
-		loaded, definitions, _, err := buildNativeTools(derived, locks, taskStore, recordsStore, asyncHost, lazy, lazyEntries)
+		loaded, definitions, nested, err := buildNativeTools(derived, locks, taskStore, recordsStore, asyncHost, lazy, lazyEntries)
 		if err != nil {
 			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("toolset %s: %v", id, err)}
+		}
+		if lazy != nil {
+			// Its bridge is narrowed only by each agent's own tools: a run without them gets none.
+			nested.requireRunTools()
 		}
 		owned, err := newOwnedLoadTool(derived, definitions)
 		if err != nil {

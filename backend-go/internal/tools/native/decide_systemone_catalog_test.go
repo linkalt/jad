@@ -69,7 +69,7 @@ func TestSubagentRefusesTheOldDecideName(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := sessionfs.NativeSubagentAgent{Name: "triager", HasTools: true, Tools: []string{"decide"}}
-	_, err = newSubagentAgent(agent, nil, []tools.Tool{tool}, false)
+	_, err = newSubagentAgent(agent, nil, []tools.Tool{tool}, false, false)
 	if err == nil || !strings.Contains(err.Error(), `lists "decide", which is not an enabled`) {
 		t.Fatalf("old name error = %v", err)
 	}

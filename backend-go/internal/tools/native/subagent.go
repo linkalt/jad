@@ -558,7 +558,7 @@ func newSubagentToolProfiles(settings sessionfs.NativeSubagentSettings, parentTo
 		if agent.Isolated() {
 			agentPool = describeAgentIsolation(agentPool)
 		}
-		entry, err := newSubagentAgent(agent, settings.DenyTools, agentPool, settings.MaxDepth >= 2)
+		entry, err := newSubagentAgent(agent, settings.DenyTools, agentPool, settings.MaxDepth >= 2, owned != nil)
 		if err == nil && owned != nil {
 			entry, err = owned.narrow(entry, settings.MaxDepth >= 2)
 		}
@@ -1018,7 +1018,7 @@ func renderSubagentList(agents []subagentAgent, maxBytes int64, settings session
 // allow list (when it restricts), its deny list and the session profile's tools.deny. Nothing else
 // does: a child has every native tool of the pool, not only the read-only ones. An allow entry that
 // names no tool of the pool is an error that lists what is enabled, so a typo is not a quiet gap.
-func newSubagentAgent(agent sessionfs.NativeSubagentAgent, sessionDeny []string, pool []tools.Tool, nesting bool) (subagentAgent, error) {
+func newSubagentAgent(agent sessionfs.NativeSubagentAgent, sessionDeny []string, pool []tools.Tool, nesting, ownsLoadTool bool) (subagentAgent, error) {
 	filter := agent.ToolSettings(sessionDeny)
 	available := make([]string, 0, len(pool))
 	byName := make(map[string]struct{}, len(pool))
@@ -1061,6 +1061,9 @@ func newSubagentAgent(agent sessionfs.NativeSubagentAgent, sessionDeny []string,
 	// makes it one for scheduling and the checkpoint is the tool's to say once every agent is known
 	// (nestsWriter), because no run of a child has a checkpoint of its own.
 	selfShown := nesting && tools.ProfileShows(filter, nil, tools.Definition{ID: subagentToolID, Source: "native", Name: "subagent"})
+	// An agent whose toolset owns its lazy tools gets its own load_tool when its allow list names it
+	// (bindOwnedLoadTool), so naming only load_tool leaves it a tool to use unless it is denied.
+	loaderShown := ownsLoadTool && tools.ProfileShows(filter, nil, tools.Definition{ID: loadToolID, Source: "native", Name: sessionfs.LoadToolName})
 	changes, messages := false, false
 	for _, tool := range shown {
 		if sessionfs.IsChangeTool(tool.Definition.Name) {
@@ -1071,7 +1074,7 @@ func newSubagentAgent(agent sessionfs.NativeSubagentAgent, sessionDeny []string,
 		}
 	}
 	agent.NoChangeTools, agent.NoProfileMessage = !changes, !messages
-	if filter.HasAllow && len(filter.Allow) > 0 && len(shown) == 0 && !mcpListed && !selfShown {
+	if filter.HasAllow && len(filter.Allow) > 0 && len(shown) == 0 && !mcpListed && !selfShown && !loaderShown {
 		return subagentAgent{}, fmt.Errorf("tools.native.subagent.agents.%s has no tool to use: its tools list and the profile's tools.deny leave none of the session's tools (enabled: %s)", agent.Name, strings.Join(available, ", "))
 	}
 	return subagentAgent{config: agent, filter: filter, nativeTools: shown, needsMCP: mcpListed}, nil
@@ -1132,10 +1135,11 @@ func (s *subagentTool) bindMCPLocked(copies MCPCopies) error {
 	s.self.Definition.Description = s.description()
 	for index := range s.agents {
 		agent := &s.agents[index]
-		if err := s.checkAgentHasTools(agent); err != nil {
+		// The owned load_tool is bound first, so the check counts the loader the agent really gets.
+		if err := s.bindOwnedLoadTool(agent); err != nil {
 			return err
 		}
-		if err := s.bindOwnedLoadTool(agent); err != nil {
+		if err := s.checkAgentHasTools(agent); err != nil {
 			return err
 		}
 		if err := s.buildCatalogs(agent); err != nil {
@@ -1158,9 +1162,9 @@ func (s *subagentTool) checkAgentHasTools(agent *subagentAgent) error {
 	if s.settings.MaxDepth >= 2 && tools.ProfileShows(agent.filter, nil, s.self.Definition) {
 		return nil
 	}
-	// An agent whose toolset owns its lazy tools gets its own load_tool when its filter shows it (or
-	// when it has a lazy tool, which is counted above), never the owner's.
-	if agent.owned != nil && tools.ProfileShows(agent.filter, nil, agent.owned.definition) {
+	// An agent whose toolset owns its lazy tools counts the load_tool it was given
+	// (bindOwnedLoadTool, which runs first), never the owner's.
+	if agent.owned != nil && agent.loadTool != nil {
 		return nil
 	}
 	if agent.owned == nil && s.loadTool != nil && tools.ProfileShows(agent.filter, nil, s.loadTool.Definition) {

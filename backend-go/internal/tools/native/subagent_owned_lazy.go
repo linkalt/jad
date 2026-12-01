@@ -109,13 +109,29 @@ func (o *ownedLoadTool) narrow(agent subagentAgent, nesting bool) (subagentAgent
 	return agent, nil
 }
 
+// withoutDenied is a child's catalog under deny, the ceiling of the runs above it (startRunFrom):
+// Catalog.WithoutDenied, and for an agent whose toolset owns its lazy tools, when deny covers
+// load_tool, the toolset's lazy tools too. load_tool is their only way to run, so a deny of it takes
+// them as narrow does for the agent's own deny: no direct call, no load_tool and, because the
+// child's RunTools is this catalog, no script reaches them. o may be nil (no owned lazy tools).
+func (o *ownedLoadTool) withoutDenied(catalog *tools.Catalog, deny []string) (*tools.Catalog, error) {
+	if o == nil || !tools.AnyEntryMatches(deny, o.definition) {
+		return catalog.WithoutDenied(deny)
+	}
+	narrowed, _, err := catalog.Filter(func(definition tools.Definition) bool {
+		return !tools.AnyEntryMatches(deny, definition) && !o.names(definition)
+	})
+	return narrowed, err
+}
+
 // bindOwnedLoadTool gives an agent whose toolset owns its lazy tools its own load_tool: a lazy set of
 // the toolset's entries bound to the agent's own tools (native, then MCP; both are already narrowed
 // by the agent's filter and gated, so the set lists, describes and runs only what the agent may use)
 // and hooked with the toolset's hooks. The agent gets it when it has a lazy tool to load or when its
-// filter shows load_tool; never when its filter denies load_tool (its lazy tools were dropped then).
-// An agent of any other toolset keeps the owner's load_tool (childCatalogSections). The caller holds
-// s.mu and builds the agent's catalogs after it, so a catalog never holds a loader of other tools.
+// allow list names load_tool; never when its filter denies load_tool (its lazy tools were dropped
+// then). An unrestricted agent with no lazy tool gets no empty loader. An agent of any other toolset
+// keeps the owner's load_tool (childCatalogSections). The caller holds s.mu and builds the agent's
+// catalogs after it, so a catalog never holds a loader of other tools.
 func (s *subagentTool) bindOwnedLoadTool(agent *subagentAgent) error {
 	agent.loadTool = nil
 	owned := agent.owned
@@ -132,7 +148,10 @@ func (s *subagentTool) bindOwnedLoadTool(agent *subagentAgent) error {
 			return fmt.Errorf("tools.native.subagent.agents.%s: the lazy tool %s of toolset %s is not gated", agent.config.Name, entry.Tool.Definition.ID, agent.config.ToolsetKey())
 		}
 	}
-	if len(set.Entries()) == 0 && !tools.ProfileShows(agent.filter, nil, owned.definition) {
+	if tools.AnyEntryMatches(agent.filter.Deny, owned.definition) {
+		return nil
+	}
+	if len(set.Entries()) == 0 && !(agent.filter.HasAllow && tools.AnyEntryMatches(agent.filter.Allow, owned.definition)) {
 		return nil
 	}
 	tool, err := NewLoadToolTool(set, owned.loadMax)

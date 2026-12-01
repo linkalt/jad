@@ -1237,7 +1237,7 @@ func TestSubagentAgentNamesAreReadWhileTheMCPToolsBind(t *testing.T) {
 // subagent tool builds it (childNativePool).
 func childNamesOf(t *testing.T, agent sessionfs.NativeSubagentAgent, sessionDeny []string, parent ...tools.Tool) []string {
 	t.Helper()
-	built, err := newSubagentAgent(agent, sessionDeny, childNativePool(parent), false)
+	built, err := newSubagentAgent(agent, sessionDeny, childNativePool(parent), false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
