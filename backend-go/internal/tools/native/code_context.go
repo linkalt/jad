@@ -566,8 +566,9 @@ func validateCodeContextCall(call codeContextCall, settings sessionfs.NativeCode
 		return invalid("missing_fields", "drop needs ids")
 	case call.action == "read" && !call.has["items"]:
 		return invalid("missing_fields", "read needs items")
-	case call.action == "update" && !call.has["items"] && !call.has["id"] && !call.has["task_description"]:
-		return invalid("missing_fields", "update needs id, items or task_description")
+	case call.action == "update" && len(call.items) == 0 && (call.has["items"] || call.has["ids"] || call.has["id"] || !call.has["task_description"]):
+		// Only task_description with neither ids nor items is an update without items.
+		return invalid("missing_fields", "update needs items, or task_description without ids")
 	}
 	for _, span := range call.idRanges {
 		if span[0] < 1 || span[1] < span[0] {

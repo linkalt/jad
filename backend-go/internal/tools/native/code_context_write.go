@@ -37,10 +37,6 @@ var errCodeContextAllFailed = errors.New("every item failed")
 func codeContextWrite(call codeContextCall, reader codeContextReader, store codeContextStore, by string) tools.Result {
 	callID := reader.execution.CallID
 	items := call.items
-	if !call.has["items"] && call.has["id"] {
-		// update of one entry named by ids: no item says more, so its hashes are refreshed.
-		items = []codeContextCall{call}
-	}
 	// One item is answered as one range is: its own result, or its own error. More are a batch.
 	batch := len(items) > 1
 	// An item that cannot be done fails alone: a field of the wrong type (item.err), a description

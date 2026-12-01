@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -301,8 +302,9 @@ func TestCodeContextDropClearAndRefusals(t *testing.T) {
 		`{"action":"read","task":"T-6","items":[{"path":"d.go","start":1}]}`: "missing_fields",
 		`{"action":"update","task":"T-6","items":[{"description":"d"}]}`:     "missing_fields",
 		`{"action":"list","task":"T-6","task_description":"x"}`:              "invalid_field",
-		`{"action":"clear"}`:                      "validation_failed",
-		`{"action":"update","task":"T-6","id":3}`: "entry_not_found",
+		`{"action":"clear"}`:                                  "validation_failed",
+		`{"action":"update","task":"T-6","id":3}`:             "missing_fields",
+		`{"action":"update","task":"T-6","items":[{"id":3}]}`: "entry_not_found",
 	} {
 		if got := f.call(arguments); ccCode(t, got) != want {
 			t.Errorf("%s = %s, want %s", arguments, got, want)
@@ -383,7 +385,7 @@ func TestCodeContextProfilesSharingADirectorySeeEachOthersEntries(t *testing.T) 
 	if !strings.Contains(listed, "T-8: 1 entries, generation 1, by jad/reviewer, ") {
 		t.Fatalf("the task list does not name the profile that wrote it = %s", listed)
 	}
-	updatedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "update", "task": "T-8", "ids": []any{json.Number("1")}}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
+	updatedRes, _ := reviewer.ExecuteResult(context.Background(), map[string]any{"action": "update", "task": "T-8", "items": []any{map[string]any{"id": json.Number("1")}}}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
 	updated, _ := tools.Render(updatedRes)
 	listedRes, _ = reviewer.ExecuteResult(context.Background(), map[string]any{}, tools.ExecutionContext{WorkspaceRoot: root, AgentName: "checker"})
 	listed, _ = tools.Render(listedRes)
@@ -690,5 +692,67 @@ func TestCodeContextSchemaRequiresTaskForNonListActions(t *testing.T) {
 	}
 	if direct, err = tools.Render(directRes); err != nil || ccCode(t, direct) != "invalid_action" {
 		t.Fatalf("direct task without action = %q, %v; want invalid_action", direct, err)
+	}
+}
+
+// ccStorageFiles is every file under dir with its content, to prove a refused call wrote nothing.
+func ccStorageFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, readErr := os.ReadFile(path)
+		files[path] = string(data)
+		return readErr
+	})
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// update needs items; ids alone, with or without a task description, is refused before any file
+// is read or the task is written.
+func TestCodeContextUpdateWithoutItemsIsRefusedBeforeAnyWrite(t *testing.T) {
+	storage := filepath.Join(t.TempDir(), "ctx")
+	f := newCodeContextFixtureAt(t, t.TempDir(), storage, nil)
+	f.write("n.go", numbered("n", 6))
+	f.call(`{"action":"read","task":"T-107","items":[{"path":"n.go","start":1,"end":2,"description":"one","priority":1}]}`)
+	before := ccStorageFiles(t, storage)
+	if len(before) == 0 {
+		t.Fatal("the fixture task was not stored")
+	}
+	for _, arguments := range []string{
+		`{"action":"update","ids":[1],"task":"T-107"}`,
+		`{"action":"update","id":1,"task":"T-107"}`,
+		`{"action":"update","ids":[1],"task":"T-107","task_description":"must not be applied"}`,
+		`{"action":"update","ids":[1],"task":"T-107","unknown_key":true}`,
+		`{"action":"update","ids":[1],"task":"T-107","items":[]}`,
+		`{"action":"update","task":"T-107","task_description":"must not be applied","items":[]}`,
+	} {
+		got := f.call(arguments)
+		if ccCode(t, got) == "" {
+			t.Errorf("%s was accepted:\n%s", arguments, got)
+		}
+		if !strings.Contains(got, "update") && !strings.Contains(got, "items") {
+			t.Errorf("%s: the refusal does not name update and items:\n%s", arguments, got)
+		}
+		if !reflect.DeepEqual(ccStorageFiles(t, storage), before) {
+			t.Errorf("%s changed the stored task", arguments)
+		}
+	}
+	// The error is the action's own, and names both.
+	got := f.call(`{"action":"update","ids":[1],"task":"T-107"}`)
+	if ccCode(t, got) != "missing_fields" || !strings.Contains(got, "update needs items") {
+		t.Errorf("update without items answered:\n%s", got)
+	}
+	// Still valid: a task description alone, and an explicit item for the entry.
+	if got := f.call(`{"action":"update","task":"T-107","task_description":"kept"}`); ccCode(t, got) != "" {
+		t.Errorf("task_description-only update refused:\n%s", got)
+	}
+	if got := f.call(`{"action":"update","task":"T-107","ids":[1],"items":[{}]}`); ccCode(t, got) != "" || !strings.Contains(got, "saved: #1") {
+		t.Errorf("update with an empty item for the entry answered:\n%s", got)
 	}
 }
