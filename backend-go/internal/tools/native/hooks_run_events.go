@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"jad/backend-go/internal/sessionfs"
+	"jad/backend-go/internal/tools"
 )
 
 const (
@@ -71,6 +72,11 @@ type RunEvent struct {
 	// ModelKeyEnvs, not part of the payload, are key variables the commands never get beside the
 	// apiKeyEnv they are fired with: for subagent_stop, those of the ended child's run (T-009).
 	ModelKeyEnvs []string `json:"-"`
+	// Execution, not part of the payload, is the run's tool context when the event belongs to a
+	// run in a worktree of its own (a delegated isolated run, SEC-12): the commands then start in
+	// the worktree, in the run's moved sandbox, with its folders and hidden model keys, as its
+	// tool hooks do. Nil: they start in WorkspaceRoot in the hooks' own sandbox.
+	Execution *tools.ExecutionContext `json:"-"`
 }
 
 // RunEventResult is what the commands of one event had to say.
@@ -172,6 +178,7 @@ func FireRunEventResult(ctx context.Context, hooks sessionfs.HooksSettings, apiK
 			cwd:           event.WorkspaceRoot,
 			stdin:         payload,
 			onFailureOnly: hook.OnFailureOnly,
+			call:          event.Execution,
 			// An answer read as JSON keeps its long lines whole.
 			rawStdout: hook.Rewrite || event.Event == HookEventStop,
 		})

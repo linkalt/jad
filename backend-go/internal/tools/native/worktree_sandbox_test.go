@@ -32,8 +32,9 @@ func worktreeSandboxDirs(t *testing.T) (w, to, link string) {
 // A worktree run's write paths name its worktree, never W: {workspace_dir} and
 // {workspace_dir}/<path> inside the run's origin move into the worktree, one that holds the
 // origin becomes the worktree, one through {workspace_dir} or inside W beside the origin is left
-// out, and a link into the origin moves too; read and hidden paths keep W and add the worktree's
-// copy, and the sandbox given is not changed (G-S2-1).
+// out, and a link into the origin moves too; a read path inside the origin moves into the
+// worktree (one that holds it, W beside it, is kept: SEC-12), hidden paths keep W and add the
+// worktree's copy, and the sandbox given is not changed (G-S2-1).
 func TestWorktreeSandboxRewritesTheWorkspaceDirWrites(t *testing.T) {
 	w, to, link := worktreeSandboxDirs(t)
 	sandbox := &sessionfs.SandboxSettings{
@@ -51,18 +52,18 @@ func TestWorktreeSandboxRewritesTheWorkspaceDirWrites(t *testing.T) {
 		"session in W": {w, w,
 			[]string{"{workspace}", to, filepath.Join(to, "sub", "x"), "{tmp}", "/elsewhere", filepath.Join(to, "lib")},
 			[]string{"{tmp}", filepath.Join(to, "sub")},
-			[]string{"{system}", "{workspace_dir}", to, "{workspace_dir}/sub/src", filepath.Join(to, "sub", "src")},
+			[]string{"{system}", to, filepath.Join(to, "sub", "src")},
 			[]string{"{workspace_dir}/sub/.env", filepath.Join(to, "sub", ".env"), "{workspace_dir}/.env", filepath.Join(to, ".env")}},
 		"session in W/sub": {filepath.Join(w, "sub"), w,
 			[]string{"{workspace}", to, filepath.Join(to, "x"), "{tmp}", "/elsewhere"},
 			[]string{"{tmp}", to},
-			[]string{"{system}", "{workspace_dir}", "{workspace_dir}/sub/src", filepath.Join(to, "src")},
+			[]string{"{system}", "{workspace_dir}", filepath.Join(to, "src")},
 			[]string{"{workspace_dir}/sub/.env", filepath.Join(to, ".env"), "{workspace_dir}/.env"}},
 		// {workspace_dir} then stands for the origin itself; W beside it is not known to be W.
 		"no W known": {filepath.Join(w, "sub"), "",
 			[]string{"{workspace}", to, filepath.Join(to, "sub", "x"), "{tmp}", "/elsewhere", link},
 			[]string{"{tmp}", filepath.Join(to, "sub")},
-			[]string{"{system}", "{workspace_dir}", to, "{workspace_dir}/sub/src", filepath.Join(to, "sub", "src")},
+			[]string{"{system}", to, filepath.Join(to, "sub", "src")},
 			[]string{"{workspace_dir}/sub/.env", filepath.Join(to, "sub", ".env"), "{workspace_dir}/.env", filepath.Join(to, ".env")}},
 	} {
 		moved := worktreeSandbox(sandbox, test.origin, test.workspaceDir, to)
@@ -208,5 +209,48 @@ func TestSubagentSandboxIntoTheProfileStateIsRefused(t *testing.T) {
 	}
 	if head, _ := parseV2HeadAndBody(t, out); head["error"] != "sandbox_widens" || !strings.Contains(out, "lies in {profile_state}") {
 		t.Fatalf("own: %s", out)
+	}
+}
+
+// SEC-12: a read path that pinned the session's folder moves into the worktree and keeps the
+// repository's git folder readable, which the worktree's git commands read; one that pinned a
+// folder inside the session's, which never held the git folder, does not gain it.
+func TestWorktreeSandboxMovesPinnedReadPathsAndKeepsTheGitFolder(t *testing.T) {
+	origin := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(origin, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(origin, ".git", worktree.DefaultDirName, "run")
+	for name, test := range map[string]struct{ read, want []string }{
+		"the session's folder":   {[]string{"{system}", origin}, []string{"{system}", to, filepath.Join(origin, ".git")}},
+		"a folder inside it":     {[]string{"{system}", filepath.Join(origin, "src")}, []string{"{system}", filepath.Join(to, "src")}},
+		"a folder that holds it": {[]string{filepath.Dir(origin)}, []string{filepath.Dir(origin)}},
+	} {
+		moved := worktreeSandbox(&sessionfs.SandboxSettings{ReadPaths: test.read}, origin, "", to)
+		if !slices.Equal(moved.ReadPaths, test.want) {
+			t.Errorf("%s: read = %v, want %v", name, moved.ReadPaths, test.want)
+		}
+	}
+}
+
+// SEC-12: a call of a run moved into a worktree that has no run sandbox starts in the tool's
+// own sandbox moved into the worktree; a call of a run in the session's folder, or of one with a
+// run sandbox, is not changed.
+func TestCallSandboxMovesTheToolsOwnSandboxIntoTheWorktree(t *testing.T) {
+	origin, to := t.TempDir(), t.TempDir()
+	configured := &sessionfs.SandboxSettings{Tools: []string{"lsp"}, ReadPaths: []string{"{system}", origin}, WritablePaths: []string{"{workspace}", filepath.Join(origin, "build")}}
+	moved := callSandbox("lsp", configured, tools.ExecutionContext{WorkspaceRoot: to, WorkspaceOrigin: origin})
+	if !slices.Equal(moved.ReadPaths, []string{"{system}", to}) || !slices.Equal(moved.WritablePaths, []string{"{workspace}", filepath.Join(to, "build")}) {
+		t.Fatalf("moved = read %v write %v", moved.ReadPaths, moved.WritablePaths)
+	}
+	if configured.ReadPaths[1] != origin {
+		t.Fatalf("the configured sandbox changed: %v", configured.ReadPaths)
+	}
+	if got := callSandbox("lsp", configured, tools.ExecutionContext{WorkspaceRoot: origin, WorkspaceOrigin: origin}); got != configured {
+		t.Fatalf("a run in the session's folder got %+v", got)
+	}
+	run := &sessionfs.SandboxSettings{Tools: []string{"lsp"}}
+	if got := callSandbox("lsp", configured, tools.ExecutionContext{WorkspaceRoot: to, WorkspaceOrigin: origin, Environment: &tools.Environment{Sandbox: run}}); got != run {
+		t.Fatalf("a run with its own sandbox got %+v", got)
 	}
 }

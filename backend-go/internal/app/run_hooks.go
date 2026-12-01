@@ -25,6 +25,7 @@ func (r boundRunner) fireRunHook(ctx context.Context, event native.RunEvent, onR
 // keys of the caller that started the run (boundRunner.inheritedModelKeys, T-009).
 func (r boundRunner) fireHook(ctx context.Context, apiKeyEnv string, event native.RunEvent, onReport func(session.HookReport)) native.RunEventResult {
 	event.ModelKeyEnvs = tools.JoinDeny(event.ModelKeyEnvs, r.inheritedModelKeys())
+	event.Execution = r.hookExecution
 	return fireSessionHookWithKey(ctx, r.resolver.logger, r.reference, r.config, apiKeyEnv, event, onReport)
 }
 
@@ -40,6 +41,10 @@ func fireSessionHookWithKey(ctx context.Context, logger *slog.Logger, reference 
 	event.Session = reference
 	event.Profile = config.Profile
 	event.WorkspaceRoot = config.WorkingDir
+	if event.Execution != nil {
+		// The event of a run in a worktree of its own (boundRunner.hookExecution).
+		event.WorkspaceRoot = event.Execution.WorkspaceRoot
+	}
 	if config.Hooks.RunEventsActive() {
 		// The model_fallback models may answer the run too: their keys are hidden as its own is (T-009).
 		event.ModelKeyEnvs = tools.JoinDeny(event.ModelKeyEnvs, runModelKeys(config))

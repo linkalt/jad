@@ -32,6 +32,10 @@ type boundRunner struct {
 	// delegation is set for a run a profile_message started (targetRunner); nil for a
 	// user's run.
 	delegation *profileDelegation
+	// hookExecution is the run's tool context once a delegated isolated run opened its worktree
+	// (runLocked): the run's events from then on fire their commands in the worktree, in the
+	// run's moved sandbox (fireHook, SEC-12). Nil before, and for every other run.
+	hookExecution *tools.ExecutionContext
 }
 
 // hold leases the transcript store cached for the session now and points r at it for
@@ -242,6 +246,10 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 			return session.RunResult{}, err
 		}
 		defer opened.close(ctx)
+		// run_start, pre_compact, stop, notification and run_end fire after this and before the
+		// worktree closes: their commands work in the worktree, as the run's tools do.
+		execution := options.ToolExecution
+		r.hookExecution = &execution
 		if r.resolver != nil {
 			// The run's MCP tools call servers started in the worktree, not the session's. A
 			// server that does not start ends the run (the deferred close finishes the worktree).

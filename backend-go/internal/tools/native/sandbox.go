@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,7 +73,8 @@ func (l sandboxLaunch) Close() {
 
 // callSandbox is the sandbox the children tool starts for one call start in: the run's own
 // (ExecutionContext.Environment) when the call has one, if it covers tool, else the tool's
-// configured one; its plan-mode form for a call of a plan-mode run.
+// configured one (moved into the worktree for a run in one); its plan-mode form for a call of a
+// plan-mode run.
 func callSandbox(tool string, configured *sessionfs.SandboxSettings, execution tools.ExecutionContext) *sessionfs.SandboxSettings {
 	sandbox := configured
 	if environment := execution.Environment; environment != nil {
@@ -80,6 +82,12 @@ func callSandbox(tool string, configured *sessionfs.SandboxSettings, execution t
 		if environment.Sandbox.Covers(tool) {
 			sandbox = environment.Sandbox
 		}
+	} else if movedIntoWorktree(execution) {
+		// A run in a worktree of its own with no sandbox of the run: the tool's own sandbox names
+		// the session's folder, and the call works in the worktree instead (SEC-12), as the run's
+		// sandbox is moved when it has one (SubagentManager.openWorktree, the app's
+		// openDelegatedWorktree).
+		sandbox = worktreeSandbox(sandbox, execution.WorkspaceOrigin, execution.WorkspaceDir, execution.WorkspaceRoot)
 	}
 	if execution.AgentDepth > 0 {
 		// A sub-agent's children never write the profile's data folder (decider S2).
@@ -89,6 +97,13 @@ func callSandbox(tool string, configured *sessionfs.SandboxSettings, execution t
 		return sandbox.ForPlanMode()
 	}
 	return sandbox
+}
+
+// movedIntoWorktree reports whether execution is of a run moved from the session's folder
+// (WorkspaceOrigin) into a git worktree of its own (WorkspaceRoot).
+func movedIntoWorktree(execution tools.ExecutionContext) bool {
+	origin, root := execution.WorkspaceOrigin, execution.WorkspaceRoot
+	return origin != "" && root != "" && filepath.Clean(origin) != filepath.Clean(root)
 }
 
 // sandboxed returns how to start program (configured as configured, resolved to resolved)

@@ -47,8 +47,9 @@ func TestProfileMessageResultCarriesTheTargetsWorktree(t *testing.T) {
 }
 
 // A delegated run's sandbox writes in the worktree, never in the session's folder: absolute
-// paths inside the folder move, a write path that holds it becomes the worktree, hidden and
-// read-only paths are kept and moved, placeholders and paths elsewhere stay.
+// paths inside the folder move, a write path that holds it becomes the worktree, a read path
+// inside it moves (SEC-12), hidden and read-only paths are kept and moved, placeholders and
+// paths elsewhere stay.
 func TestDelegatedWorktreeSandboxMovesTheSessionFolder(t *testing.T) {
 	origin := t.TempDir()
 	d := &DelegatedWorktree{tree: &worktree.Tree{Workspace: "/wt/ws"}}
@@ -63,7 +64,7 @@ func TestDelegatedWorktreeSandboxMovesTheSessionFolder(t *testing.T) {
 	for name, test := range map[string]struct{ got, want []string }{
 		"write":     {moved.WritablePaths, []string{"{workspace}", "{tmp}", "/wt/ws/build", "/wt/ws", "/elsewhere"}},
 		"plan":      {moved.PlanWritablePaths, []string{"{tmp}", "/wt/ws"}},
-		"read":      {moved.ReadPaths, []string{"/", origin + "/src", "/wt/ws/src"}},
+		"read":      {moved.ReadPaths, []string{"/", "/wt/ws/src"}},
 		"hide":      {moved.HidePaths, []string{origin + "/.env", "/wt/ws/.env", "/secret"}},
 		"read-only": {moved.ReadOnlyPaths, []string{origin + "/.git/hooks", "/wt/ws/.git/hooks"}},
 	} {

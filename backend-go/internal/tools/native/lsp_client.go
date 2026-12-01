@@ -6,13 +6,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/textproto"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,19 +29,27 @@ const lspStderrTail = 4096
 
 // lspPool holds the running language servers of the process, one per server setting and
 // workspace root. A server outlives the catalog that started it (catalogs are rebuilt per
-// run) and stops after its idle time, at ShutdownLanguageServers, or when its stdin closes
-// because jad exited.
+// run) and stops after its idle time, when the worktree of its root closes (shutdownRoot), at
+// ShutdownLanguageServers, or when its stdin closes because jad exited.
 type lspPool struct {
 	mu    sync.Mutex
 	slots map[string]*lspSlot
 }
 
 type lspSlot struct {
-	mu     sync.Mutex
+	mu sync.Mutex
+	// root is the workspace root the slot's server serves (shutdownRoot).
+	root   string
 	client *lspClient
+	// closed is set once the slot left the pool: a call that found it before then starts no
+	// server in it.
+	closed bool
 }
 
 var languageServers = &lspPool{slots: map[string]*lspSlot{}}
+
+// errLSPClosed is the failure of a call whose server was stopped as it was looked up.
+var errLSPClosed = errors.New("the language server was stopped: its workspace closed")
 
 // ShutdownLanguageServers stops every language server the process started.
 func ShutdownLanguageServers() {
@@ -47,11 +58,42 @@ func ShutdownLanguageServers() {
 	languageServers.slots = map[string]*lspSlot{}
 	languageServers.mu.Unlock()
 	for _, slot := range slots {
-		slot.mu.Lock()
-		if slot.client != nil {
-			slot.client.close()
+		slot.close()
+	}
+}
+
+// shutdownRoot stops the language servers whose root is root or lies inside it: those of a
+// run's worktree, before the worktree is collected and removed (SEC-12). The pool's lock is
+// not held while a server stops.
+func (p *lspPool) shutdownRoot(root string) {
+	if root == "" {
+		return
+	}
+	roots := ruleForms(root)
+	p.mu.Lock()
+	all := maps.Clone(p.slots)
+	p.mu.Unlock()
+	// A slot's root never changes; its links are resolved without the pool's lock.
+	for key, slot := range all {
+		if !slices.ContainsFunc(ruleForms(slot.root), func(form string) bool { return withinAny(roots, form) }) {
+			continue
 		}
-		slot.mu.Unlock()
+		p.mu.Lock()
+		if p.slots[key] == slot {
+			delete(p.slots, key)
+		}
+		p.mu.Unlock()
+		slot.close()
+	}
+}
+
+// close stops the slot's server, if it runs, and starts none after.
+func (s *lspSlot) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = true
+	if s.client != nil {
+		s.client.close()
 	}
 }
 
@@ -68,12 +110,15 @@ func (p *lspPool) acquire(ctx context.Context, server sessionfs.NativeLSPServer,
 	p.mu.Lock()
 	slot := p.slots[key]
 	if slot == nil {
-		slot = &lspSlot{}
+		slot = &lspSlot{root: root}
 		p.slots[key] = slot
 	}
 	p.mu.Unlock()
 	slot.mu.Lock()
 	defer slot.mu.Unlock()
+	if slot.closed {
+		return nil, errLSPClosed
+	}
 	if slot.client != nil && slot.client.tryBegin() {
 		return slot.client, nil
 	}

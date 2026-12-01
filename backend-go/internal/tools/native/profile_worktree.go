@@ -108,8 +108,13 @@ func (d *DelegatedWorktree) Sandbox(sandbox *sessionfs.SandboxSettings, origin, 
 //     becomes the worktree (what it allowed beside origin is left out: an isolated run writes
 //     only where its work is collected from);
 //   - a write path through {workspace_dir}, or one inside W, outside origin is left out;
-//   - read, hidden and read-only paths inside origin are kept and also moved, so the
-//     worktree's copy of a hidden or read-only file stays so.
+//   - a read path inside origin is moved into the worktree, not kept: a run whose sandbox
+//     pinned the session's folder as readable reads its worktree, not the session's other
+//     files (SEC-12); the repository's git folder stays readable when that path held it, as the
+//     worktree's git commands (and the collection of its work) read it; a read path that
+//     holds origin is kept;
+//   - hidden and read-only paths inside origin are kept and also moved, so the worktree's
+//     copy of a hidden or read-only file stays so.
 //
 // The data folder stays the workspace's own and read-only: an isolated run writes only in its
 // worktree (decider S2), so no {profile_data} is filled and nothing is bound writable.
@@ -164,6 +169,26 @@ func worktreeSandbox(sandbox *sessionfs.SandboxSettings, origin, workspaceDir, t
 		}
 		return moved
 	}
+	gitDir, gitKnown := "", false
+	reads := func(paths []string) []string {
+		var moved []string
+		for _, path := range paths {
+			if forms, _ := hostForms(path); forms != nil {
+				if movedPath, ok := inside(forms); ok {
+					moved = appendNew(moved, movedPath)
+					if !gitKnown {
+						gitDir, gitKnown = sessionfs.GitCommonDir(origin), true
+					}
+					if gitDir != "" && slices.ContainsFunc(forms, func(form string) bool { return holdsAny(form, ruleForms(gitDir)) }) {
+						moved = appendNew(moved, gitDir)
+					}
+					continue
+				}
+			}
+			moved = appendNew(moved, path)
+		}
+		return moved
+	}
 	alsoMoved := func(paths []string) []string {
 		var moved []string
 		for _, path := range paths {
@@ -180,7 +205,7 @@ func worktreeSandbox(sandbox *sessionfs.SandboxSettings, origin, workspaceDir, t
 	copied.WritablePaths = writes(sandbox.WritablePaths)
 	copied.PlanWritablePaths = writes(sandbox.PlanWritablePaths)
 	if sandbox.ReadPaths != nil {
-		copied.ReadPaths = alsoMoved(sandbox.ReadPaths)
+		copied.ReadPaths = reads(sandbox.ReadPaths)
 	}
 	copied.HidePaths = alsoMoved(sandbox.HidePaths)
 	copied.ReadOnlyPaths = alsoMoved(sandbox.ReadOnlyPaths)
@@ -224,8 +249,9 @@ func appendNew(list []string, value string) []string {
 // changed something. Call it once nothing of the run works in the folder any more.
 func (d *DelegatedWorktree) Close(ctx context.Context, execution tools.ExecutionContext, message string) DelegatedWorktreeResult {
 	defer forgetIsolatedRun(d.tree)
-	// The run's MCP servers stop before what the run left is collected.
+	// The run's MCP and language servers stop before what the run left is collected.
 	d.mcp.end()
+	languageServers.shutdownRoot(d.tree.Path)
 	outcome, err := finishIsolatedTree(context.WithoutCancel(ctx), d.tree, message, func() worktree.Launcher { return collectLauncher(execution, d.tree) }, holderExecutable(executionSandbox(execution)), d.tree.Timeout())
 	if d.record != "" {
 		if outcome.Kept {
