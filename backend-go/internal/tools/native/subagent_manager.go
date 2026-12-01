@@ -294,6 +294,12 @@ func (m *SubagentManager) dropFinishedLocked(index int) droppedRun {
 	m.finished = append(m.finished[:index], m.finished[index+1:]...)
 	run := m.runs[id]
 	delete(m.runs, id)
+	return m.droppedLocked(id, run)
+}
+
+// droppedLocked is what removeDropped removes of a run already taken out of m.runs: its manifest,
+// and its transcript folder when it lies directly under transcriptRoot.
+func (m *SubagentManager) droppedLocked(id string, run *subagentRun) droppedRun {
 	dropped := droppedRun{id: id, run: run}
 	if run == nil {
 		return dropped
@@ -456,6 +462,10 @@ type subagentRun struct {
 	// have begun, so a second endRun (recoverRun after a panic inside finish) does exactly the ones
 	// still to do, and a step that panicked is not tried again.
 	listed, writerReleased, asyncEnded, notified atomic.Bool
+	// forget is set by DeleteOwnersWithPrefix on a run that was still going when its session was
+	// deleted: its end then drops it (manifest and, with transcriptRoot, its folder) instead of
+	// listing it as finished.
+	forget atomic.Bool
 	// note says why a writer that could have been handed off was not; it rides on the result.
 	note string
 	// configNote says the agent definition changed since a resumed run's source; see configChangedNote.
@@ -1247,6 +1257,15 @@ func (m *SubagentManager) endRun(run *subagentRun, spec subagentStart, answer st
 		defer m.mu.Unlock()
 		run.node.Release()
 		if run.listed.CompareAndSwap(false, true) {
+			// A run of a deleted session (DeleteOwnersWithPrefix) goes at its end, unless it keeps
+			// a worktree, whose only record it is.
+			if run.forget.Load() && !run.keepsWorktree() {
+				if m.runs[run.id] == run {
+					delete(m.runs, run.id)
+				}
+				dropped = append(dropped, m.droppedLocked(run.id, run))
+				return
+			}
 			m.finished = append(m.finished, run.id)
 			dropped = m.trimOwnerLocked(run.owner, spec.keep)
 		}
@@ -1455,6 +1474,47 @@ func (m *SubagentManager) CancelUnmanagedOwnersWithPrefix(prefix, reason string)
 	return stopRuns(m.liveRuns(func(run *subagentRun) bool {
 		return run.async == nil && strings.HasPrefix(run.owner, prefix)
 	}), reason)
+}
+
+// DeleteOwnersWithPrefix forgets the runs of a deleted session: those whose owner or session key
+// starts with prefix (the session's "<reference>\x00"), which also reaches the nested runs of its
+// run tree. An ended run goes now; one still going is asked to stop with reason and goes when it
+// ends. A run that goes loses its manifest, and its transcript folder when the manager deletes
+// transcripts (DeleteTranscriptsUnder) and the folder lies directly under that root; onDropped is
+// told of it as of a run keep_finished drops. A run that keeps a worktree stays: it is the only
+// record of those folders. It does not wait, and reports how many runs it reached.
+func (m *SubagentManager) DeleteOwnersWithPrefix(prefix, reason string) int {
+	if m == nil || prefix == "" {
+		return 0
+	}
+	match := func(run *subagentRun) bool {
+		return strings.HasPrefix(run.owner, prefix) || strings.HasPrefix(run.session, prefix)
+	}
+	m.mu.Lock()
+	ended := make(map[string]struct{}, len(m.finished))
+	for _, id := range m.finished {
+		ended[id] = struct{}{}
+	}
+	var going []*subagentRun
+	for id, run := range m.runs {
+		if _, done := ended[id]; !done && match(run) {
+			run.forget.Store(true)
+			going = append(going, run)
+		}
+	}
+	var dropped []droppedRun
+	for index := 0; index < len(m.finished); {
+		run := m.runs[m.finished[index]]
+		if run == nil || !match(run) || run.keepsWorktree() {
+			index++
+			continue
+		}
+		dropped = append(dropped, m.dropFinishedLocked(index))
+	}
+	m.mu.Unlock()
+	m.removeDropped(dropped)
+	stopRuns(going, reason)
+	return len(going) + len(dropped)
 }
 
 // liveRuns returns the runs keep accepts that are queued or running, chosen under the manager's

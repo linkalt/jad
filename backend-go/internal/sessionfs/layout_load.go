@@ -707,11 +707,9 @@ func (c *layoutCompose) compose(selected catalog.Entry, toolsets []string) (map[
 
 	// cwd: root defaults, then the session (its top-level cwd beats its settings.cwd), then
 	// the profile.
-	sessionLayer := mergeSettings(nil, c.session.Settings)
-	if c.session.CWD != "" {
-		if sessionLayer["cwd"], err = json.Marshal(c.session.CWD); err != nil {
-			return nil, nil, err
-		}
+	sessionLayer, err := c.session.settingsLayer()
+	if err != nil {
+		return nil, nil, err
 	}
 	c.sessionLayer = sessionLayer
 	setting := mergeSettings(mergeSettings(c.layout.Defaults, sessionLayer), profile.Settings)
@@ -831,6 +829,19 @@ func (c *layoutCompose) storageEntry(profile catalog.Entry, toolStorage string) 
 		"http_debug":   filepath.Join(dir, "debug", "http"),
 		"tool_storage": toolStorage,
 	}
+}
+
+// settingsLayer is the session's settings with its top-level cwd, which beats settings.cwd.
+func (s layoutSessionFile) settingsLayer() (map[string]json.RawMessage, error) {
+	layer := mergeSettings(nil, s.Settings)
+	if s.CWD != "" {
+		cwd, err := json.Marshal(s.CWD)
+		if err != nil {
+			return nil, err
+		}
+		layer["cwd"] = cwd
+	}
+	return layer, nil
 }
 
 func profileStateDir(layout Layout, sessionID, category, name string) string {

@@ -297,6 +297,40 @@ func readSubagentManifest(storageDir, id string) (dir, owner string, found bool)
 	return manifest.Dir, manifest.Owner, true
 }
 
+// DeleteSubagentManifests is SubagentManager.DeleteOwnersWithPrefix for a storage directory no
+// manager of this server has open (a shared storage_dir not used since the start): it removes the
+// manifest (and adoption lock) of every run whose owner or session key starts with prefix and,
+// with deleteTranscripts, the run's transcript folder when it lies directly under storageDir. A
+// manifest that keeps a worktree stays (it is the only record of those folders), and so does one
+// of a run another live server still has going. It reports how many manifests it removed.
+func DeleteSubagentManifests(storageDir, prefix string, deleteTranscripts bool, logger *slog.Logger) int {
+	if storageDir == "" || prefix == "" {
+		return 0
+	}
+	store := newSubagentStore(storageDir, logger)
+	removed := 0
+	for _, manifest := range store.load() {
+		if !strings.HasPrefix(manifest.Owner, prefix) && !strings.HasPrefix(manifest.Session, prefix) {
+			continue
+		}
+		if manifest.Worktree != nil && manifest.Worktree.Path != "" {
+			continue
+		}
+		going := manifest.State == subagentRunQueued || manifest.State == subagentRunRunning
+		if going && manifest.Server != nil && foreignServerAlive(store.identity, *manifest.Server) {
+			continue
+		}
+		store.remove(manifest.ID)
+		removed++
+		if deleteTranscripts && transcriptFolderUnder(store.root, manifest.Dir) {
+			if err := os.RemoveAll(manifest.Dir); err != nil {
+				store.logger.Warn("delete sub-agent transcript folder", "dir", manifest.Dir, "error", err)
+			}
+		}
+	}
+	return removed
+}
+
 // subagentRunIDs lists the runs that have a manifest in a storage directory.
 func subagentRunIDs(storageDir string) []string {
 	if storageDir == "" {
