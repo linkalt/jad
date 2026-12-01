@@ -213,7 +213,7 @@ func (w *transcriptWalk) visit(line transcriptLine) {
 	w.lineOff = line.off
 	w.advance(line.off)
 	if line.tooLong {
-		w.marker(fmt.Sprintf("[line of %d bytes skipped: over tools.extension.transcript.line_max_bytes]", line.length))
+		w.marker(fmt.Sprintf("[line of %d bytes skipped: over tools.extension.profile_transcript.line_max_bytes]", line.length))
 		return
 	}
 	var record transcriptRecord

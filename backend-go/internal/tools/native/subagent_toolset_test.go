@@ -262,9 +262,9 @@ func sameIDStub(t *testing.T, description, property string, calls *int) tools.To
 }
 
 // A toolset child whose MCP server has the ID of one of the owner's lazy servers keeps the toolset's
-// copy. The owner's lazy list (the `load_tool` config) gates that copy, and load_tool shows the owner's description and schema,
-// but a run executes the toolset's connection, and a direct call (refused) and a run each fire the
-// toolset's hooks once and the owner's never.
+// copy. The owner's lazy list (the `load_tool` config) gates that copy, load_tool shows the child
+// catalog's copy (its description and schema, not the owner's), and a run executes the toolset's
+// connection; a direct call (refused) and a run each fire the toolset's hooks once and the owner's never.
 func TestToolsetChildKeepsItsOwnCopyOfALazyOwnerServer(t *testing.T) {
 	var ownerCalls, toolsetCalls int
 	ownerTool := sameIDStub(t, "owner description", "ownerarg", &ownerCalls)
@@ -302,8 +302,8 @@ func TestToolsetChildKeepsItsOwnCopyOfALazyOwnerServer(t *testing.T) {
 	child := launcher.requests[0].Tools
 
 	described := executeNamedCall(t, child, "load_tool", `{"names":["mcp:docs:search"]}`)
-	if !strings.Contains(described, "owner description") || !strings.Contains(described, "ownerarg") || strings.Contains(described, "toolset") {
-		t.Errorf("describe = %s, want the owner's description and schema only", described)
+	if !strings.Contains(described, "toolset description") || !strings.Contains(described, "toolsetarg") || strings.Contains(described, "owner") {
+		t.Errorf("describe = %s, want the toolset copy's description and schema only", described)
 	}
 
 	refused := executeNamedCall(t, child, "mcp_docs_search_0123456789", `{}`)
@@ -323,4 +323,149 @@ func TestToolsetChildKeepsItsOwnCopyOfALazyOwnerServer(t *testing.T) {
 		t.Errorf("after the run: owner ran %d (want 0), toolset ran %d (want 1), toolset hook fired %d (want 2), owner hook fired %d (want 0)",
 			ownerCalls, toolsetCalls, countLines(t, toolsetMarker), countLines(t, ownerMarker))
 	}
+}
+
+// strictSameIDStub is sameIDStub with a two-line description and a schema that requires its one
+// property and refuses any other, so an argument built from the other copy's schema fails validation.
+func strictSameIDStub(t *testing.T, description, property string, calls *int) tools.Tool {
+	t.Helper()
+	tool := sameIDStub(t, description, property, calls)
+	schema := []byte(`{"type":"object","properties":{"` + property + `":{"type":"string"}},"required":["` + property + `"],"additionalProperties":false}`)
+	validator, err := tools.CompileSchema(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool.Definition.InputSchema, tool.Validator = schema, validator
+	return tool
+}
+
+// toolsetChildOfSameIDServer builds the child catalog of a toolset agent whose MCP server shares the
+// ID mcp:docs:search with the owner's lazy server but is its own copy, with its own description and schema.
+func toolsetChildOfSameIDServer(t *testing.T, ownerTool, toolsetTool tools.Tool, lazyEntries ...string) *tools.Catalog {
+	t.Helper()
+	set := tools.NewLazySet([]string{"mcp:docs:search"}, 256, nil)
+	set.Bind([]tools.Tool{ownerTool})
+	loadTool, err := NewLoadToolTool(set, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp := NewSubagentMCP(eventSettings(nil, nil), "")
+	launcher := &fakeLauncher{}
+	parentTools := withExecutors(t, readOnlyTool("read"))
+	tool, err := newSubagentTool(subagentSettings(toolsetAgent("finder", append([]string{"grep", "load_tool"}, lazyEntries...)...)), parentTools,
+		map[string]subagentToolset{searchToolset: {native: withExecutors(t, readOnlyTool("grep"))}}, launcher, mcp, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mcp.SetLazy(set, &loadTool); err != nil {
+		t.Fatal(err)
+	}
+	if err := mcp.BindToolsets([]tools.Tool{ownerTool}, map[string]ToolsetMCP{searchToolset: {Tools: []tools.Tool{toolsetTool}}}); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := tools.NewCatalog(append(parentTools, tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	subagentCall(t, catalog, `{"task":"x","agent":"finder"}`)
+	return launcher.requests[0].Tools
+}
+
+// A toolset child's load_tool lists, filters, names and describes its own copy of a lazy server it
+// shares by ID with its owner: the copy's summary, description and inputSchema, never the owner's.
+// A run built from the schema it shows validates and runs the toolset copy, not the owner's.
+func TestToolsetChildLoadToolShowsItsOwnCopyOfASharedLazyServer(t *testing.T) {
+	var ownerCalls, toolsetCalls int
+	ownerTool := strictSameIDStub(t, "owner summary\nowner detail", "ownerarg", &ownerCalls)
+	toolsetTool := strictSameIDStub(t, "toolset summary\ntoolset detail", "toolsetarg", &toolsetCalls)
+	child := toolsetChildOfSameIDServer(t, ownerTool, toolsetTool, "mcp:docs:search")
+
+	for _, tc := range []struct {
+		name, arguments string
+	}{
+		{"list", `{}`},
+		{"filter by the toolset's description", `{"filter":["toolset detail"]}`},
+		{"name", `{"name":["mcp:docs:search"]}`},
+		{"names", `{"names":["mcp:docs:search"]}`},
+	} {
+		got := executeNamedCall(t, child, "load_tool", tc.arguments)
+		if !strings.Contains(got, "toolset summary") || strings.Contains(got, "owner") {
+			t.Errorf("%s = %s, want the toolset copy and nothing of the owner's", tc.name, got)
+		}
+		if tc.name == "list" || strings.HasPrefix(tc.name, "filter") {
+			if strings.Contains(got, "toolset detail") || strings.Contains(got, "toolsetarg") {
+				t.Errorf("%s = %s, want a one-line summary, not the full description or schema", tc.name, got)
+			}
+			continue
+		}
+		if !strings.Contains(got, "toolset detail") || !strings.Contains(got, `\"required\":[\"toolsetarg\"]`) {
+			t.Errorf("%s = %s, want the toolset copy's full description and its schema", tc.name, got)
+		}
+	}
+	// The owner's wording matches nothing in the child's filter, as the owner's copy is not what it runs.
+	if got := executeNamedCall(t, child, "load_tool", `{"filter":["owner detail"]}`); strings.Contains(got, "mcp_docs_search") {
+		t.Errorf("filter on the owner's description = %s, want no match", got)
+	}
+
+	ran := executeThroughLoadTool(t, child, "mcp:docs:search", `{"toolsetarg":"x"}`)
+	if !strings.Contains(ran, "toolset summary") || strings.Contains(ran, "validation_failed") || toolsetCalls != 1 || ownerCalls != 0 {
+		t.Errorf("run = %s, toolset ran %d (want 1), owner ran %d (want 0)", ran, toolsetCalls, ownerCalls)
+	}
+	// The owner's schema is not the one the child runs against.
+	if refused := executeThroughLoadTool(t, child, "mcp:docs:search", `{"ownerarg":"x"}`); !strings.Contains(refused, "toolsetarg") || toolsetCalls != 1 || ownerCalls != 0 {
+		t.Errorf("run with the owner's argument = %s, toolset ran %d, owner ran %d; want a refusal naming toolsetarg and no run", refused, toolsetCalls, ownerCalls)
+	}
+}
+
+// The owner keeps seeing its own bound copy, and a dispatcher that cannot judge lazy targets (or does
+// not hold the tool) leaves the bound entry as it is.
+func TestLoadToolKeepsTheBoundEntryWithoutACatalogCopy(t *testing.T) {
+	var calls int
+	bound := strictSameIDStub(t, "owner summary\nowner detail", "ownerarg", &calls)
+	set := tools.NewLazySet([]string{"mcp:docs:search"}, 256, nil)
+	set.Bind([]tools.Tool{bound})
+	entries := set.Entries()
+
+	if got := catalogCopies(set, entries, nil); !strings.Contains(got[0].Tool.Definition.Description, "owner detail") {
+		t.Errorf("nil dispatcher: %+v, want the bound entry", got[0])
+	}
+	if got := catalogCopies(set, entries, hasOnlyDispatcher{}); got[0].Summary != "owner summary" {
+		t.Errorf("non-judge dispatcher: summary %q, want the bound one", got[0].Summary)
+	}
+	// The owner's own catalog holds the bound tool itself: nothing changes.
+	owner, err := tools.NewCatalog([]tools.Tool{bound})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := catalogCopies(set, entries, owner); got[0].Tool.Definition.Description != bound.Definition.Description || got[0].Summary != "owner summary" {
+		t.Errorf("owner catalog: %+v, want the bound entry", got[0])
+	}
+	// A catalog copy with another ID is a different tool: the identity check refuses to swap it in.
+	other := bound
+	other.Definition.ID, other.Definition.Description = "mcp:docs:other", "other summary"
+	otherCatalog, err := tools.NewCatalog([]tools.Tool{other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := catalogCopies(set, entries, otherCatalog); got[0].Tool.Definition.ID != "mcp:docs:search" {
+		t.Errorf("other-ID catalog swapped the entry: %+v", got[0])
+	}
+	// The same ID and name from another source (an extension tool) is not the bound MCP tool either.
+	foreign := bound
+	foreign.Definition.Source, foreign.Definition.Description = "extension", "foreign summary"
+	foreignCatalog, err := tools.NewCatalog([]tools.Tool{foreign})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := catalogCopies(set, entries, foreignCatalog); got[0].Tool.Definition.Source != "mcp" || got[0].Summary != "owner summary" {
+		t.Errorf("other-source catalog swapped the entry: %+v", got[0])
+	}
+}
+
+// hasOnlyDispatcher is a dispatcher that is no lazyTargetJudge.
+type hasOnlyDispatcher struct{}
+
+func (hasOnlyDispatcher) Has(string) bool { return true }
+func (hasOnlyDispatcher) ExecuteFunctionCall(context.Context, json.RawMessage, tools.ExecutionContext) (json.RawMessage, error) {
+	return nil, nil
 }

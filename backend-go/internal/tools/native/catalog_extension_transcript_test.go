@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -284,5 +285,33 @@ func TestExtensionTranscriptNeedsItsDefinition(t *testing.T) {
 	}
 	if catalog := buildExtensionTranscriptCatalog(t, extensionTranscriptFixture(t, nil), nil); !catalog.Has("profile_transcript") {
 		t.Fatal("with the sample definitions the extension form is not built")
+	}
+}
+
+// A profile_transcript constructor failure is a ConfigError that names the setting file and the
+// tools.extension.profile_transcript key in front of the constructor's own message. The only way the
+// constructor fails is a schema that does not compile, so the test swaps the package schema (valid
+// JSON the definition shares, so requireDefinition passes) for one that does not compile.
+func TestExtensionTranscriptConstructorErrorIsWrappedAsAConfigError(t *testing.T) {
+	original := profileTranscriptInputSchema
+	t.Cleanup(func() { profileTranscriptInputSchema = original })
+	profileTranscriptInputSchema = json.RawMessage(`{"type":"not-a-json-schema-type"}`)
+
+	config := extensionTranscriptFixture(t, nil)
+	definitions := map[string]tools.Definition{extensionProfileTranscriptToolID: {
+		ID: extensionProfileTranscriptToolID, Source: "extension", Name: "profile_transcript",
+		Description: "d", InputSchema: append(json.RawMessage(nil), profileTranscriptInputSchema...),
+	}}
+	built, err := buildExtensionTranscripts(config, definitions, &fakeMessenger{}, nil, tools.NewLazySet(nil, 256, nil))
+	var configErr *sessionfs.ConfigError
+	if !errors.As(err, &configErr) {
+		t.Fatalf("error = %T %v, want *sessionfs.ConfigError", err, err)
+	}
+	prefix := config.SettingPath + ": tools.extension.profile_transcript: compile profile_transcript schema: "
+	if !strings.HasPrefix(configErr.Message, prefix) || len(configErr.Message) == len(prefix) {
+		t.Errorf("message = %q, want prefix %q followed by the compile error", configErr.Message, prefix)
+	}
+	if built != nil {
+		t.Errorf("built = %v, want no tool on error", built)
 	}
 }

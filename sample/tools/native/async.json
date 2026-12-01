@@ -63,6 +63,10 @@
           "cursor": {
             "type": "string",
             "description": "list: from the previous page."
+          },
+          "full_tail": {
+            "type": "boolean",
+            "description": "wait, list, status: re-show each live handle's newest output or activity, not only what is new."
           }
         },
         "required": [],

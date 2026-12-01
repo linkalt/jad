@@ -143,17 +143,17 @@ func NewLoadToolTool(set *tools.LazySet, loadMax int) (tools.Tool, error) {
 			case loadToolBatch:
 				return runLazyTools(ctx, set, loadMax, call.targets, execution)
 			case loadToolFilter:
-				return renderLoadToolResult(execution, listFilteredLazyTools(set.Entries(), call.filter, execution.Dispatcher))
+				return renderLoadToolResult(execution, listFilteredLazyTools(catalogCopies(set, set.Entries(), execution.Dispatcher), call.filter, execution.Dispatcher))
 			case loadToolName:
-				return renderLoadToolResult(execution, describeNamedLazyTools(set.Entries(), call.patterns, loadMax, execution.Dispatcher))
+				return renderLoadToolResult(execution, describeNamedLazyTools(catalogCopies(set, set.Entries(), execution.Dispatcher), call.patterns, loadMax, execution.Dispatcher))
 			case loadToolNames:
-				matches := visibleMatches(set.Match(call.patterns), execution.Dispatcher)
+				matches := visibleMatches(catalogCopyMatches(set, set.Match(call.patterns), execution.Dispatcher), execution.Dispatcher)
 				if count := matchCount(matches); count > loadMax {
 					return refuseLoadTool(execution, batchTooLargeResult(count, loadMax))
 				}
 				return renderLoadToolResult(execution, loadToolTextResult(describeLazyTools(call.patterns, matches)))
 			}
-			return renderLoadToolResult(execution, loadToolTextResult(listLazyTools(visibleEntries(set.Entries(), execution.Dispatcher))))
+			return renderLoadToolResult(execution, loadToolTextResult(listLazyTools(visibleEntries(catalogCopies(set, set.Entries(), execution.Dispatcher), execution.Dispatcher))))
 		},
 	}, nil
 }
@@ -222,6 +222,43 @@ func visibleEntries(entries []tools.LazyEntry, dispatcher tools.Dispatcher) []to
 		}
 	}
 	return kept
+}
+
+// catalogCopies gives each lazy entry the definition the dispatching catalog holds for it, so list,
+// filter, name and names show what a run executes: a toolset child's own copy of a server it shares
+// by ID with its owner has its own description and inputSchema, not the owner's bound copy. The
+// catalog's copy replaces the bound one only when it is the same tool by the identity a run is
+// judged on (ID, name and source, as resolveLazyTarget requires); a summary is made again only
+// when the description differs. A dispatcher that is no judge, or does not hold the tool as a lazy
+// target, leaves the bound entry as it is. The set is not written.
+func catalogCopies(set *tools.LazySet, entries []tools.LazyEntry, dispatcher tools.Dispatcher) []tools.LazyEntry {
+	judge, judged := dispatcher.(lazyTargetJudge)
+	if !judged || len(entries) == 0 {
+		return entries
+	}
+	copies := make([]tools.LazyEntry, len(entries))
+	for index, entry := range entries {
+		copies[index] = entry
+		bound := entry.Tool.Definition
+		found, ok := judge.LazyTarget(bound.Name)
+		if !ok || found.ID != bound.ID || found.Name != bound.Name || found.Source != bound.Source {
+			continue
+		}
+		copies[index].Tool.Definition = found
+		if found.Description != bound.Description {
+			copies[index].Summary = set.SummaryFor(found.Description)
+		}
+	}
+	return copies
+}
+
+// catalogCopyMatches is catalogCopies for the entries each pattern of a names call matched.
+func catalogCopyMatches(set *tools.LazySet, matches [][]tools.LazyEntry, dispatcher tools.Dispatcher) [][]tools.LazyEntry {
+	copies := make([][]tools.LazyEntry, len(matches))
+	for index, entries := range matches {
+		copies[index] = catalogCopies(set, entries, dispatcher)
+	}
+	return copies
 }
 
 func visibleMatches(matches [][]tools.LazyEntry, dispatcher tools.Dispatcher) [][]tools.LazyEntry {

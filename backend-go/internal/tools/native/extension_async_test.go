@@ -156,6 +156,9 @@ func TestExtensionAsyncLifecycleThroughAsyncTool(t *testing.T) {
 	if !strings.Contains(again, "no new progress since") || !strings.Contains(again, "page 1 of 3 fetched") {
 		t.Errorf("a second status must say nothing new:\n%s", again)
 	}
+	if full := callAsyncV2(t, asyncTool, "s1", map[string]any{"action": "status", "id": id, "full_tail": true}); !strings.Contains(full, "page 1 of 3 fetched") || strings.Contains(full, "no new progress since") {
+		t.Errorf("full_tail must show the current progress again, not say nothing is new:\n%s", full)
+	}
 	if list := callAsyncV2(t, asyncTool, "s1", map[string]any{"action": "list"}); !strings.Contains(list, id) || !strings.Contains(list, "ext_search") {
 		t.Errorf("list = %s", list)
 	}

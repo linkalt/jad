@@ -769,3 +769,182 @@ func TestProfileMessageHandleOfAnotherWorkspaceNamesNoPath(t *testing.T) {
 		t.Fatalf("the finished handle's status leaked transcript path:\n%s", final)
 	}
 }
+
+// full_tail shows a shell handle's kept output again from its start on status, list and wait, within
+// latest_bytes per stream; the cursor still moves to the end, so the next ordinary call says nothing is new.
+func TestAsyncFullTailShowsTheOutputAgainAndLeavesTheCursorAtTheEnd(t *testing.T) {
+	f := newLatestFixture(t)
+	id := f.start(t, "s1", "echo first-line; echo second-line; sleep 30")
+	other := f.start(t, "s1", "echo other-line; sleep 30")
+	f.waitForOutput(t, id, "second-line")
+	f.waitForOutput(t, other, "other-line")
+	first := latestTextOf(t, f.status(t, id), id)
+	if !strings.Contains(first, "first-line") || !strings.Contains(first, "second-line") {
+		t.Fatalf("first block:\n%s", first)
+	}
+	if quiet := latestTextOf(t, f.status(t, id), id); !strings.Contains(quiet, "no new output since") {
+		t.Fatalf("an ordinary second poll must say nothing is new:\n%s", quiet)
+	}
+	calls := []struct {
+		name      string
+		arguments map[string]any
+	}{
+		{"status", map[string]any{"action": "status", "id": id, "full_tail": true}},
+		{"list", map[string]any{"action": "list", "full_tail": true}},
+		{"wait", map[string]any{"action": "wait", "ids": []any{id}, "wait_ms": json.Number("0"), "full_tail": true}},
+		{"status of several", map[string]any{"action": "status", "ids": []any{id, other}, "full_tail": true}},
+	}
+	for _, call := range calls {
+		full := latestTextOf(t, f.callAsync(t, "s1", call.arguments), id)
+		if !strings.Contains(full, "first-line") || !strings.Contains(full, "second-line") || strings.Contains(full, "no new output since") {
+			t.Fatalf("%s with full_tail must show the whole kept output again:\n%s", call.name, full)
+		}
+		if quiet := latestTextOf(t, f.status(t, id), id); !strings.Contains(quiet, "no new output since") || strings.Contains(quiet, "first-line") {
+			t.Fatalf("after %s with full_tail an ordinary poll must say nothing is new:\n%s", call.name, quiet)
+		}
+	}
+	refused := f.callAsync(t, "s1", map[string]any{"action": "stop", "id": id, "full_tail": true})
+	if !strings.Contains(refused, "invalid_field") || !strings.Contains(refused, "full_tail") {
+		t.Fatalf("stop with full_tail must be refused as invalid_field:\n%s", refused)
+	}
+	if entry, err := f.host.Manager().Status("s1", id); err != nil || entry.State.Terminal() {
+		t.Fatalf("a refused stop must leave the handle running: %+v err %v", entry, err)
+	}
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": id})
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": other})
+}
+
+// full_tail keeps latest_bytes per stream and latest_total_bytes per response: a long output is cut at
+// its front with the earlier-bytes marker, never shown whole.
+func TestAsyncFullTailStaysWithinTheLatestBudgets(t *testing.T) {
+	f := newLatestFixture(t)
+	id := f.start(t, "s1", "for i in $(seq 1 80); do echo yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy; done; echo END; sleep 30")
+	f.waitForOutput(t, id, "END")
+	f.status(t, id)
+	cfg := f.host.Config()
+	full := latestTextOf(t, f.callAsync(t, "s1", map[string]any{"action": "status", "id": id, "full_tail": true}), id)
+	if !strings.Contains(full, "END") || !strings.Contains(full, "bytes earlier") || int64(len(full)) > cfg.LatestTotalBytes || strings.Count(full, "y") > int(cfg.LatestBytes) {
+		t.Fatalf("full tail of %d bytes (latest_bytes %d, latest_total_bytes %d):\n%s", len(full), cfg.LatestBytes, cfg.LatestTotalBytes, full)
+	}
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": id})
+}
+
+// A shell handle that printed nothing still says so under full_tail.
+func TestAsyncFullTailOfASilentHandleSaysNoOutputYet(t *testing.T) {
+	f := newLatestFixture(t)
+	id := f.start(t, "s1", "sleep 30")
+	full := latestTextOf(t, f.callAsync(t, "s1", map[string]any{"action": "status", "id": id, "full_tail": true}), id)
+	if !strings.Contains(full, "no output yet") || strings.Contains(full, "no new output since") {
+		t.Fatalf("silent handle:\n%s", full)
+	}
+	f.callAsync(t, "s1", map[string]any{"action": "stop", "id": id})
+}
+
+// full_tail on an agent handle walks the transcript from its start again (the newest latest_lines steps,
+// within latest_bytes), keeps the stored path and label of a cursor that has no transcript of its own (a
+// profile_message handle), and moves the cursor to the current end.
+func TestActivityLatestFullTailShowsRecentStepsAgainAndKeepsThePathAndLabel(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "messages.jsonl")
+	lines := []string{userLine("go")}
+	for i := 1; i <= 6; i++ {
+		lines = append(lines, answerLine(1, i, callItem(fmt.Sprintf("c%d", i), "read", fmt.Sprintf(`{"path":"f%d.go"}`, i))), resultLine(fmt.Sprintf("c%d", i), "ok"))
+	}
+	writeActivity(t, path, lines...)
+	cfg := asyncmgr.DefaultConfig()
+	now := time.Now()
+	info := latestInfo{state: asyncmgr.StateRunning, started: now.Add(-time.Minute)}
+
+	_, next := activityLatest(path, info, nil, cfg, now, true)
+	quiet, next := activityLatest(path, info, next, cfg, now, true)
+	if !strings.Contains(quiet, "no new activity since") || strings.Contains(quiet, "f6.go") {
+		t.Fatalf("an ordinary poll after the first:\n%s", quiet)
+	}
+	full := info
+	full.fullTail = true
+	text, after := activityLatest(path, full, next, cfg, now, true)
+	if strings.Count(text, "call read") != int(cfg.LatestLines) || !strings.Contains(text, "f6.go") || strings.Contains(text, "f3.go") || strings.Contains(text, "no new activity") || !strings.Contains(text, "step(s) in the tail") {
+		t.Fatalf("full tail must show the last %d steps again:\n%s", cfg.LatestLines, text)
+	}
+	if cursor, ok := after.(*activityProgress); !ok || cursor.path != path || cursor.off != int64(len(strings.Join(lines, "\n")+"\n")) {
+		t.Fatalf("cursor after a full tail = %+v, want the current end", after)
+	}
+	if again, _ := activityLatest(path, info, after, cfg, now, true); !strings.Contains(again, "no new activity since") {
+		t.Fatalf("an ordinary poll after a full tail:\n%s", again)
+	}
+
+	// A profile_message handle passes no transcript: the path and the label come from its cursor.
+	seeded := &activityProgress{path: path, label: "the other workspace's transcript", off: int64(len(strings.Join(lines, "\n") + "\n")), shownAt: now}
+	if quiet, _ := activityLatest("", info, seeded, cfg, now, true); !strings.Contains(quiet, "no new activity since") {
+		t.Fatalf("a seeded cursor at the end:\n%s", quiet)
+	}
+	text, after = activityLatest("", full, seeded, cfg, now, true)
+	if !strings.Contains(text, "f6.go") || !strings.Contains(text, "transcript: the other workspace's transcript") || strings.Contains(text, path) {
+		t.Fatalf("full tail of a cursor-only transcript must show the steps under its label:\n%s", text)
+	}
+	if cursor, ok := after.(*activityProgress); !ok || cursor.path != path || cursor.label != "the other workspace's transcript" {
+		t.Fatalf("cursor after = %+v, want the stored path and label kept", after)
+	}
+
+	// An empty transcript has no steps yet; one with only the user's message has no activity yet,
+	// which under full_tail is not "nothing new since" (there is no earlier block to be new after).
+	empty := filepath.Join(t.TempDir(), "messages.jsonl")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := activityLatest(empty, full, nil, cfg, now, false); !strings.HasSuffix(text, "; no steps yet") {
+		t.Fatalf("empty transcript:\n%s", text)
+	}
+	userOnly := filepath.Join(t.TempDir(), "messages.jsonl")
+	writeActivity(t, userOnly, userLine("go"))
+	if text, _ := activityLatest(userOnly, full, nil, cfg, now, false); !strings.Contains(text, "\nno activity yet") || strings.Contains(text, "no new activity since") {
+		t.Fatalf("a transcript with no call or reply:\n%s", text)
+	}
+	if text, _ := activityLatest(userOnly, info, nil, cfg, now, false); !strings.Contains(text, "no new activity since") {
+		t.Fatalf("the ordinary poll of the same transcript:\n%s", text)
+	}
+}
+
+// A transcript over latest_scan_max_bytes is not scanned under full_tail either.
+func TestActivityLatestFullTailKeepsTheScanLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "messages.jsonl")
+	writeActivity(t, path, userLine("go"), answerLine(1, 1, callItem("c1", "read", `{"path":"a.go"}`)), resultLine("c1", "ok"))
+	cfg := asyncmgr.DefaultConfig()
+	cfg.LatestScanMaxBytes = 10
+	text, _ := activityLatest(path, latestInfo{state: asyncmgr.StateRunning, started: time.Now(), fullTail: true}, nil, cfg, time.Now(), false)
+	if !strings.Contains(text, "transcript too large to summarize (latest_scan_max_bytes)") || strings.Contains(text, "call read") {
+		t.Fatalf("over the scan limit:\n%s", text)
+	}
+}
+
+// outputLatest under full_tail with a collector that holds nothing says "no output yet" once, and one that
+// only ever got output that prints as nothing (an ANSI reset) says so, never "no new output since" (there is no earlier block to be new after).
+func TestOutputLatestFullTailWithNothingToShow(t *testing.T) {
+	cfg := asyncmgr.DefaultConfig()
+	now := time.Now()
+	limits := bashStreamLimits{headBytes: 64, tailBytes: 64}
+	info := latestInfo{state: asyncmgr.StateRunning, started: now.Add(-time.Second), fullTail: true}
+
+	silent := newBashOutputCollector(limits, limits, 200, false)
+	text, next := outputLatest(silent, info, nil, cfg, now)
+	if text != "running 1s, no output yet" || strings.Contains(text, "no new output since") {
+		t.Fatalf("silent collector: %q", text)
+	}
+	if cursor, ok := next.(*outputProgress); !ok || cursor.stdout != 0 || cursor.stderr != 0 {
+		t.Fatalf("cursor = %+v", next)
+	}
+
+	blank := newBashOutputCollector(limits, limits, 200, false)
+	blank.push(bashStdout, []byte("\x1b[0m"))
+	text, next = outputLatest(blank, info, nil, cfg, now)
+	if !strings.HasSuffix(text, "\nno printable output") || strings.Contains(text, "no new output since") {
+		t.Fatalf("blank collector: %q", text)
+	}
+	if cursor, ok := next.(*outputProgress); !ok || cursor.stdout != 4 {
+		t.Fatalf("cursor = %+v, want the produced end", next)
+	}
+	ordinary := info
+	ordinary.fullTail = false
+	if text, _ := outputLatest(blank, ordinary, next, cfg, now); !strings.Contains(text, "no new output since") {
+		t.Fatalf("ordinary poll after: %q", text)
+	}
+}

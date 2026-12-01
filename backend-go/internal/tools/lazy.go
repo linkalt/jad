@@ -106,6 +106,16 @@ func LazySummary(description string, maxBytes int) string {
 	return utf8Prefix(strings.TrimSpace(line), maxBytes)
 }
 
+// SummaryFor is the summary of a description the way Bind makes one for a bound tool: the same
+// first line, cut to the set's summary length. A catalog whose copy of a lazy tool describes it
+// differently from the set's bound copy (a toolset's server) shows its own summary through it.
+func (s *LazySet) SummaryFor(description string) string {
+	if s == nil {
+		return LazySummary(description, 0)
+	}
+	return LazySummary(description, s.summaryBytes)
+}
+
 // utf8Prefix returns the longest prefix of text that is at most maxBytes bytes and ends on a
 // rune boundary, so a summary never ends in half a character.
 func utf8Prefix(text string, maxBytes int) string {

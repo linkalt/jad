@@ -38,7 +38,8 @@ var asyncInputSchema = json.RawMessage(`{
     "state":{"type":"string","enum":["active","done","failed","stopped","timed_out","lost","all"],"description":"list: default active."},
     "kind":{"type":"string","description":"list: process, subagent, ..."},
     "limit":{"type":"integer","minimum":1,"description":"list: page size."},
-    "cursor":{"type":"string","description":"list: from the previous page."}
+    "cursor":{"type":"string","description":"list: from the previous page."},
+    "full_tail":{"type":"boolean","description":"wait, list, status: re-show each live handle's newest output or activity, not only what is new."}
   },
   "required":[],
   "additionalProperties":false
@@ -48,13 +49,13 @@ var asyncInputSchema = json.RawMessage(`{
 // also take id from a direct call (not through the catalog's normalization, which turns id
 // into ids, I4).
 var asyncActionFields = map[string][]string{
-	asyncActionWait:   {"wait_ms", "ids", "messages"},
-	asyncActionList:   {"state", "kind", "limit", "cursor"},
-	asyncActionStatus: {"ids", "id"},
+	asyncActionWait:   {"wait_ms", "ids", "messages", "full_tail"},
+	asyncActionList:   {"state", "kind", "limit", "cursor", "full_tail"},
+	asyncActionStatus: {"ids", "id", "full_tail"},
 	asyncActionStop:   {"ids", "id"},
 }
 
-var asyncFieldNames = []string{"wait_ms", "ids", "messages", "id", "state", "kind", "limit", "cursor"}
+var asyncFieldNames = []string{"wait_ms", "ids", "messages", "id", "state", "kind", "limit", "cursor", "full_tail"}
 
 // NewAsyncTool is the one tool that waits for, lists, inspects and stops the handles that
 // the start tools (process, ...) return. It acts only on the calling session's handles.
@@ -181,6 +182,9 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 	manager := host.Manager()
 	cfg := host.Config()
 	const omitPath = true
+	// full_tail shows the newest output or activity of each live handle again from the start of
+	// what is kept, not only what is new since the last call; the cursors still move to the end.
+	fullTail, _ := arguments["full_tail"].(bool)
 	// A sub-agent's async tool sees only the handles its own run owns.
 	owner := execution.SessionKey
 	if execution.ProcessOwner != "" {
@@ -277,7 +281,7 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 			res.Msg = err.Error()
 			return res, nil
 		}
-		blocks := host.latestBlocksIn(owner, host.liveHandleIDs(owner, ids), omitPath)
+		blocks := host.latestBlocksFor(owner, host.liveHandleIDs(owner, ids), omitPath, fullTail)
 		summary := fmt.Sprintf("%d signal(s), %d pending", len(result.Signals), result.Pending)
 		if settlement.UserReleased {
 			summary = userReleasedWaitSummary(settlement.Message, result.Pending)
@@ -337,7 +341,7 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 				live = append(live, item.ID)
 			}
 		}
-		blocks := host.latestBlocksIn(owner, live, omitPath)
+		blocks := host.latestBlocksFor(owner, live, omitPath, fullTail)
 
 		var head []tools.Information
 		if result.Next != "" {
@@ -389,7 +393,7 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 		if action == asyncActionStop {
 			return asyncStopMany(ctx, manager, callID, owner, ids), nil
 		}
-		return asyncStatusMany(host, manager, callID, owner, ids, omitPath), nil
+		return asyncStatusMany(host, manager, callID, owner, ids, omitPath, fullTail), nil
 	}
 	id := ids[0]
 	var entry asyncmgr.Entry
@@ -415,7 +419,7 @@ func executeAsync(ctx context.Context, host *AsyncHost, arguments map[string]any
 	}
 	summary := fmt.Sprintf("%s %s is %s", entry.Kind, entry.ID, entry.State)
 	if action == asyncActionStatus {
-		blocks := host.latestBlocksIn(owner, []string{id}, omitPath)
+		blocks := host.latestBlocksFor(owner, []string{id}, omitPath, fullTail)
 		sections := make([]string, 0, 1+len(blocks))
 		sections = append(sections, formatAsyncEntryBlock(withRefState(entry)))
 		sections = append(sections, formatAsyncLatestBlocks(blocks)...)
@@ -634,7 +638,7 @@ func asyncStopMany(ctx context.Context, manager *asyncmgr.Manager, callID, owner
 // block, or "== <id> error (<code>): <msg>" when it cannot be inspected; the latest blocks of
 // the live handles follow, sharing one latest_total_bytes budget. A batch where some handles
 // failed is still ok; one where all did is all_items_failed.
-func asyncStatusMany(host *AsyncHost, manager *asyncmgr.Manager, callID, owner string, ids []string, omitPath bool) tools.Result {
+func asyncStatusMany(host *AsyncHost, manager *asyncmgr.Manager, callID, owner string, ids []string, omitPath, fullTail bool) tools.Result {
 	sections := make([]string, 0, len(ids))
 	okIDs := make([]string, 0, len(ids))
 	failedCount := 0
@@ -658,7 +662,7 @@ func asyncStatusMany(host *AsyncHost, manager *asyncmgr.Manager, callID, owner s
 	}
 	okCount := len(okIDs)
 	if okCount > 0 {
-		sections = append(sections, formatAsyncLatestBlocks(host.latestBlocksIn(owner, okIDs, omitPath))...)
+		sections = append(sections, formatAsyncLatestBlocks(host.latestBlocksFor(owner, okIDs, omitPath, fullTail))...)
 	}
 	body := strings.Join(sections, "\n\n")
 	if okCount == 0 {

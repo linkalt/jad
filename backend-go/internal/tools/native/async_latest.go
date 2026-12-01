@@ -19,6 +19,10 @@ type latestInfo struct {
 	// inline is set when the news goes into the result of the call that started the handle
 	// (which names the transcript itself) or for v2 async calls (which omit host paths per Q5).
 	inline bool
+	// fullTail is set by async's full_tail: the driver shows what it keeps of the handle's newest
+	// output or activity again from the start, not only what is new since prev, and still returns
+	// a cursor at the current end so the next ordinary call shows only what comes after.
+	fullTail bool
 }
 
 // asyncLatester is implemented by the driver of a kind that can say what a live handle did
@@ -46,6 +50,11 @@ func (h *AsyncHost) latestBlocks(owner string, ids []string) []latestBlock {
 
 // latestBlocksIn is latestBlocks with inline (omitting host transcript paths for start tools and v2 async calls), see latestInfo.
 func (h *AsyncHost) latestBlocksIn(owner string, ids []string, inline bool) []latestBlock {
+	return h.latestBlocksFor(owner, ids, inline, false)
+}
+
+// latestBlocksFor is latestBlocksIn with fullTail, see latestInfo.
+func (h *AsyncHost) latestBlocksFor(owner string, ids []string, inline, fullTail bool) []latestBlock {
 	cfg := h.Config()
 	budget := int(cfg.LatestTotalBytes)
 	now := time.Now()
@@ -62,7 +71,7 @@ func (h *AsyncHost) latestBlocksIn(owner string, ids []string, inline bool) []la
 		if !ok {
 			continue
 		}
-		text, next := driver.latest(id, latestInfo{state: state, started: started, inline: inline}, h.manager.Progress(id), cfg, now)
+		text, next := driver.latest(id, latestInfo{state: state, started: started, inline: inline, fullTail: fullTail}, h.manager.Progress(id), cfg, now)
 		if text == "" {
 			continue
 		}
@@ -151,6 +160,11 @@ func outputLatest(collector *bashOutputCollector, info latestInfo, prev any, cfg
 	} else {
 		cursor.shownAt = info.started
 	}
+	if info.fullTail {
+		// Everything the collector still holds, from its start; the cursor returned below is the
+		// current end as for any call, so the next ordinary call shows only what comes after.
+		cursor.stdout, cursor.stderr = 0, 0
+	}
 	stdout, stdoutProduced, stdoutLost := collector.stdout.since(cursor.stdout)
 	stderr, stderrProduced, stderrLost := collector.stderr.since(cursor.stderr)
 	head := fmt.Sprintf("%s %s", info.state, latestAge(now.Sub(info.started)))
@@ -178,6 +192,13 @@ func outputLatest(collector *bashOutputCollector, info latestInfo, prev any, cfg
 	}
 	next := &outputProgress{stdout: stdoutProduced, stderr: stderrProduced, shownAt: now}
 	if len(sections) == 0 {
+		if info.fullTail {
+			// The head already says "no output yet" when nothing was produced.
+			if collector.lastOutputAt().IsZero() {
+				return head, next
+			}
+			return head + "\nno printable output", next
+		}
 		return head + "\nno new output since " + cursor.shownAt.UTC().Format(time.RFC3339), next
 	}
 	return head + "\n" + strings.Join(sections, "\n"), next
@@ -318,6 +339,12 @@ func activityLatest(transcript string, info latestInfo, prev any, cfg asyncmgr.C
 	} else {
 		cursor.path, cursor.shownAt = transcript, info.started
 	}
+	if info.fullTail {
+		// Index and walk the transcript from its start (path and label stay): the newest steps
+		// are shown again, within latest_scan_max_bytes, latest_lines and latest_bytes, and the
+		// cursor written back is still the current end.
+		cursor.off, cursor.turnOff, cursor.turn = 0, 0, 0
+	}
 	ctx := context.Background()
 	start, turn := resumeTranscriptTurns(file, cursor, size)
 	turns, complete, err := indexTranscriptTurnsFrom(ctx, file, start, size, cfg.LatestScanMaxBytes, turn)
@@ -356,10 +383,18 @@ func activityLatest(transcript string, info latestInfo, prev any, cfg asyncmgr.C
 	next.turnOff, next.turn = turnAt(turns, complete)
 	lastEvent := "last event " + latestAge(now.Sub(stat.ModTime())) + " ago"
 	if len(news) == 0 {
-		lines := []string{head + ", " + lastEvent, "no new activity since " + cursor.shownAt.UTC().Format(time.RFC3339)}
+		quiet := "no new activity since " + cursor.shownAt.UTC().Format(time.RFC3339)
+		if info.fullTail {
+			quiet = "no activity yet"
+		}
+		lines := []string{head + ", " + lastEvent, quiet}
 		return strings.Join(append(lines, reference...), "\n"), next
 	}
-	lines := []string{fmt.Sprintf("%s, %s; %d new step(s)", head, lastEvent, len(news))}
+	kind := "new step(s)"
+	if info.fullTail {
+		kind = "step(s) in the tail"
+	}
+	lines := []string{fmt.Sprintf("%s, %s; %d %s", head, lastEvent, len(news), kind)}
 	for _, step := range news[max(len(news)-int(cfg.LatestLines), 0):] {
 		line, _ := cutUTF8(sanitizeBashOutput(stepLine(step), true), cfg.LatestBytes)
 		lines = append(lines, line)

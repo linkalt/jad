@@ -352,9 +352,9 @@ func (d *extensionDriver) latest(id string, info latestInfo, prev any, cfg async
 		return head + ", no progress yet", prev
 	}
 	// The progress is the run's current state, not a stream, so it is shown every time; a
-	// progress shown before is marked so.
+	// progress shown before is marked so, unless the caller asked for the full tail again.
 	next := any(&extensionProgress{version: version, shownAt: now})
-	if seen, ok := prev.(*extensionProgress); ok && seen.version == version {
+	if seen, ok := prev.(*extensionProgress); ok && seen.version == version && !info.fullTail {
 		head += ", no new progress since " + seen.shownAt.UTC().Format(time.RFC3339)
 		next = prev
 	}

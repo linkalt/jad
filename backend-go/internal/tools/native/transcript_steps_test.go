@@ -14,3 +14,19 @@ func TestReplaceDataURLsLeavesTextWithoutADataURLUntouched(t *testing.T) {
 		t.Fatalf("data URL not replaced: %q", got)
 	}
 }
+
+// A line the scan skipped as too long becomes a marker step that names the setting the profile_transcript
+// tool reads its limit from, tools.extension.profile_transcript.line_max_bytes (the extension was
+// renamed from transcript, and the old key no longer exists).
+func TestTranscriptWalkOverLongLineMarkerNamesTheProfileTranscriptKey(t *testing.T) {
+	walk := newTranscriptWalk([]transcriptTurn{{off: 0, number: 1}}, 0, "", 200, 80)
+	walk.visit(transcriptLine{off: 0, length: 4242, tooLong: true})
+	if len(walk.steps) != 1 {
+		t.Fatalf("steps = %d, want one marker", len(walk.steps))
+	}
+	step := walk.steps[0]
+	const want = "[line of 4242 bytes skipped: over tools.extension.profile_transcript.line_max_bytes]"
+	if step.kind != "marker" || step.line != want {
+		t.Fatalf("step = %q %q, want marker %q", step.kind, step.line, want)
+	}
+}
