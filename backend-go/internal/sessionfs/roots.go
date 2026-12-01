@@ -97,6 +97,11 @@ type ServerSettings struct {
 	// MaxConcurrentRuns is the most runs that may be running at once across all
 	// sessions; 0 means no cap.
 	MaxConcurrentRuns int
+	// RunStateMaxFinished is server.run_state_max_finished, the most finished runs kept for
+	// reattachment; RunStateMaxBytes is server.run_state_max_bytes, the bytes those runs and
+	// one run's live tool images may hold. 0 means no cap.
+	RunStateMaxFinished int
+	RunStateMaxBytes    int64
 	// MaxLeafCalls is the most leaf tool calls that may run at once in the process.
 	MaxLeafCalls          int
 	RunContentMemoryBytes int
@@ -217,6 +222,8 @@ func Defaults() ServerSettings {
 		MaxRequestImageBytes:       serverconfig.DefaultMaxRequestImageBytes,
 		MaxRequestFiles:            serverconfig.DefaultMaxRequestFiles,
 		MaxConcurrentRuns:          serverconfig.DefaultMaxConcurrentRuns,
+		RunStateMaxFinished:        serverconfig.DefaultRunStateMaxFinished,
+		RunStateMaxBytes:           serverconfig.DefaultRunStateMaxBytes,
 		MaxLeafCalls:               serverconfig.DefaultMaxLeafCalls,
 		MaxRequestFileBytes:        serverconfig.DefaultMaxRequestFileBytes,
 		RunContentMemoryBytes:      serverconfig.DefaultRunContentMemoryBytes,
@@ -588,6 +595,14 @@ func normalizeServerSettings(raw json.RawMessage, path, base string) (ServerSett
 		return ServerSettings{}, err
 	}
 	settings.MaxConcurrentRuns = int(concurrentRuns)
+	finishedRuns := int64(settings.RunStateMaxFinished)
+	if err := readInt("run_state_max_finished", &finishedRuns, 0, serverconfig.MaxRunStateMaxFinished); err != nil {
+		return ServerSettings{}, err
+	}
+	settings.RunStateMaxFinished = int(finishedRuns)
+	if err := readInt("run_state_max_bytes", &settings.RunStateMaxBytes, 0, serverconfig.MaxRunStateMaxBytes); err != nil {
+		return ServerSettings{}, err
+	}
 	leafCalls := int64(settings.MaxLeafCalls)
 	if err := readInt("max_leaf_calls", &leafCalls, 1, serverconfig.MaxMaxLeafCalls); err != nil {
 		return ServerSettings{}, err

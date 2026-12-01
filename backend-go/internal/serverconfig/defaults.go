@@ -68,12 +68,22 @@ const (
 	MaxMaxRequestFileBytes     = 25 * 1024 * 1024
 )
 
-// Runs at the same time (server.max_concurrent_runs). 0 means no cap.
+// Runs at the same time (server.max_concurrent_runs). An explicit 0 means no cap.
 const (
-	DefaultMaxConcurrentRuns = 0
+	DefaultMaxConcurrentRuns = 64
 	MaxMaxConcurrentRuns     = 1024
 	// RunCapRetryAfterSeconds is the Retry-After of a run start refused by the cap.
 	RunCapRetryAfterSeconds = 5
+)
+
+// Finished runs the server keeps for reattachment (server.run_state_max_finished) and the
+// bytes they and one run's live tool images may hold (server.run_state_max_bytes). The
+// oldest finished run goes first; 0 means no cap.
+const (
+	DefaultRunStateMaxFinished = 256
+	MaxRunStateMaxFinished     = 10_000
+	DefaultRunStateMaxBytes    = 32 * 1024 * 1024
+	MaxRunStateMaxBytes        = 1024 * 1024 * 1024
 )
 
 // Leaf tool calls that may run at once in the process (server.max_leaf_calls). 256 is four

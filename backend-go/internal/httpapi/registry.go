@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"container/list"
 	"context"
 	"encoding/json"
 	"errors"
@@ -362,8 +363,17 @@ type activeRun struct {
 	waitReleaseReceiptOrder []string
 
 	// liveImages holds the decoded inline images of the run's tool results by call id,
-	// served by the live image route. Guarded by mu.
-	liveImages map[string][]SessionImage
+	// served by the live image route. liveImagesBytes is their size and liveImageOrder
+	// their call ids, oldest first, so the registry's byte cap drops the oldest. Guarded by mu.
+	liveImages      map[string][]SessionImage
+	liveImagesBytes int64
+	liveImageOrder  []string
+
+	// finishedElement is the run's entry in registry.finished, retainedBytes what it adds to
+	// registry.finishedBytes and retireTimer its retention timer. Guarded by registry.mu.
+	finishedElement *list.Element
+	retainedBytes   int64
+	retireTimer     *time.Timer
 
 	// onEnd is a profile run's OnEnd hook, taken once by callOnEnd. Guarded by mu.
 	onEnd func(*ProfileRun)
@@ -385,6 +395,13 @@ type runRegistry struct {
 	// which the cap does not count: every run that holds a session's gate key.
 	runningAll atomic.Int64
 	closed     bool
+	// finished holds the retained finished runs, oldest first; finishedBytes is the sum of
+	// their retainedBytes. maxFinished and maxFinishedBytes cap them (0: no cap); the byte
+	// cap also bounds one run's live tool images. Guarded by mu; the caps are set before use.
+	finished         list.List
+	finishedBytes    int64
+	maxFinished      int
+	maxFinishedBytes int64
 }
 
 func newRunRegistry(retention time.Duration, maxBufferedBytes, maxRuns int) *runRegistry {
@@ -399,6 +416,14 @@ func newRunRegistry(retention time.Duration, maxBufferedBytes, maxRuns int) *run
 // withSteerLimit sets how many steering messages each run holds and returns r.
 func (r *runRegistry) withSteerLimit(limit int) *runRegistry {
 	r.steerLimit = limit
+	return r
+}
+
+// withRetentionLimits caps the finished runs kept for reattachment by count and by bytes
+// (0: no cap) and returns r. The byte cap also bounds the live tool images of one run.
+func (r *runRegistry) withRetentionLimits(maxFinished int, maxBytes int64) *runRegistry {
+	r.maxFinished = maxFinished
+	r.maxFinishedBytes = maxBytes
 	return r
 }
 
@@ -537,6 +562,10 @@ func (r *runRegistry) close(wait time.Duration) {
 	for _, entries := range r.runs {
 		active = append(active, entries...)
 	}
+	// The finished runs stay readable until the process ends; their retention timers stop.
+	for element := r.finished.Front(); element != nil; element = element.Next() {
+		element.Value.(*activeRun).stopRetireTimerLocked()
+	}
 	r.mu.Unlock()
 	for _, run := range active {
 		run.stop()
@@ -556,8 +585,25 @@ func (r *runRegistry) close(wait time.Duration) {
 	}
 }
 
+// retire drops run from the registry and releases what it holds. It is idempotent: the
+// retention timer, an eviction and a direct call may all reach the same run.
 func (r *runRegistry) retire(run *activeRun) {
 	r.mu.Lock()
+	r.removeLocked(run)
+	r.mu.Unlock()
+	run.disposeContent()
+}
+
+// removeLocked takes run out of runs and out of the finished list, and stops its retention
+// timer. The caller holds r.mu and disposes the run's content after unlocking.
+func (r *runRegistry) removeLocked(run *activeRun) {
+	run.stopRetireTimerLocked()
+	if run.finishedElement != nil {
+		r.finished.Remove(run.finishedElement)
+		run.finishedElement = nil
+		r.finishedBytes -= run.retainedBytes
+		run.retainedBytes = 0
+	}
 	entries := r.runs[run.key]
 	for index, candidate := range entries {
 		if candidate == run {
@@ -570,8 +616,45 @@ func (r *runRegistry) retire(run *activeRun) {
 	} else {
 		r.runs[run.key] = entries
 	}
+}
+
+// onRunFinished keeps a run that just finished for reattachment until its retention ends,
+// then drops the oldest finished runs while the count or byte cap is exceeded. bytes is
+// what the finished run still holds. Without retention the run is dropped at once.
+// Lock order: the caller holds no activeRun.mu; removeLocked never takes one.
+func (r *runRegistry) onRunFinished(run *activeRun, bytes int64) {
+	r.mu.Lock()
+	// A run retired while it was running is no longer in runs and is not kept.
+	if r.retention <= 0 || !slices.Contains(r.runs[run.key], run) {
+		r.removeLocked(run)
+		r.mu.Unlock()
+		run.disposeContent()
+		return
+	}
+	run.retainedBytes = bytes
+	run.finishedElement = r.finished.PushBack(run)
+	r.finishedBytes += bytes
+	if !r.closed {
+		run.retireTimer = time.AfterFunc(r.retention, func() { r.retire(run) })
+	}
+	var evicted []*activeRun
+	for r.finished.Len() > 0 && ((r.maxFinished > 0 && r.finished.Len() > r.maxFinished) || (r.maxFinishedBytes > 0 && r.finishedBytes > r.maxFinishedBytes)) {
+		oldest := r.finished.Front().Value.(*activeRun)
+		r.removeLocked(oldest)
+		evicted = append(evicted, oldest)
+	}
 	r.mu.Unlock()
-	run.disposeContent()
+	for _, oldest := range evicted {
+		oldest.disposeContent()
+	}
+}
+
+// stopRetireTimerLocked stops the run's retention timer; the caller holds registry.mu.
+func (r *activeRun) stopRetireTimerLocked() {
+	if r.retireTimer != nil {
+		r.retireTimer.Stop()
+		r.retireTimer = nil
+	}
 }
 
 func (r *activeRun) state() string {
@@ -906,6 +989,8 @@ func (r *activeRun) disposeContent() {
 	cache := r.content
 	r.content = nil
 	r.liveImages = nil
+	r.liveImagesBytes = 0
+	r.liveImageOrder = nil
 	r.mu.Unlock()
 	if cache != nil {
 		cache.Close(true)
@@ -983,13 +1068,38 @@ func (r *activeRun) finish(status string, terminal []streamEvent) {
 		}
 	}
 	close(r.done)
+	// A finished run never reads its streamed text again (beginSubscribe replays the
+	// terminal events; a pending subscriber pinned the cache), so it is released now
+	// instead of when the run is retired.
+	cache := r.content
+	r.content = nil
+	retained := r.retainedBytesLocked()
 	r.mu.Unlock()
-
-	if r.registry.retention <= 0 {
-		r.registry.retire(r)
-		return
+	if cache != nil {
+		cache.Close(true)
 	}
-	time.AfterFunc(r.registry.retention, func() { r.registry.retire(r) })
+	r.registry.onRunFinished(r, retained)
+}
+
+// retainedBytesLocked estimates the bytes a finished run keeps for reattachment: its live
+// tool images, the events beginSubscribe replays and the latest message. The caller holds r.mu.
+func (r *activeRun) retainedBytesLocked() int64 {
+	total := r.liveImagesBytes
+	for _, event := range []*streamEvent{r.inputAcceptedEvent, r.steerStateEvent, r.latestUsage} {
+		if event != nil {
+			total += int64(len(event.frame))
+		}
+	}
+	for _, event := range r.terminal {
+		total += int64(len(event.frame))
+	}
+	if r.latestMessage != nil {
+		total += int64(len(r.latestMessage.Text))
+		for _, part := range r.latestMessage.Parts {
+			total += int64(len(part.Text))
+		}
+	}
+	return total
 }
 
 func (r *activeRun) stop() stopRunResult {

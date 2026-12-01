@@ -86,7 +86,13 @@ type Config struct {
 	MaxRequestFileBytes int64
 	// MaxConcurrentRuns is the most runs running at once (server.max_concurrent_runs);
 	// a start beyond it is refused with 429. Zero means no cap.
-	MaxConcurrentRuns     int
+	MaxConcurrentRuns int
+	// RunStateMaxFinished is the most finished runs kept for reattachment
+	// (server.run_state_max_finished); RunStateMaxBytes caps the bytes they hold and the
+	// live tool images of one run (server.run_state_max_bytes). The oldest finished run is
+	// dropped first. Zero means no cap.
+	RunStateMaxFinished   int
+	RunStateMaxBytes      int64
 	RunContentMemoryBytes int
 	// RunContentFallbackMaxBytes caps the in-memory copy of the streamed text kept when the
 	// partial file is unusable. Zero means serverconfig.DefaultRunContentFallbackMaxBytes.
@@ -227,6 +233,12 @@ func newHandler(config Config, resolver SessionResolver, library RootLibrary) (*
 	if config.MaxConcurrentRuns < 0 || config.MaxConcurrentRuns > serverconfig.MaxMaxConcurrentRuns {
 		return nil, fmt.Errorf("maximum concurrent runs must be between 0 and %d", serverconfig.MaxMaxConcurrentRuns)
 	}
+	if config.RunStateMaxFinished < 0 || config.RunStateMaxFinished > serverconfig.MaxRunStateMaxFinished {
+		return nil, fmt.Errorf("maximum finished runs kept must be between 0 and %d", serverconfig.MaxRunStateMaxFinished)
+	}
+	if config.RunStateMaxBytes < 0 || config.RunStateMaxBytes > serverconfig.MaxRunStateMaxBytes {
+		return nil, fmt.Errorf("maximum bytes of kept runs must be between 0 and %d", serverconfig.MaxRunStateMaxBytes)
+	}
 	if config.RunContentMemoryBytes < 0 || config.RunContentMemoryBytes > serverconfig.MaxRunContentMemoryBytes {
 		return nil, errors.New("run content memory bytes must be between 0 and 16777216")
 	}
@@ -326,7 +338,7 @@ func newHandler(config Config, resolver SessionResolver, library RootLibrary) (*
 		shutdownTimeout:           config.ShutdownTimeout,
 		runContentWriteBatchBytes: config.RunContentWriteBatchBytes,
 		runContentFlushInterval:   config.RunContentFlushInterval,
-		runs:                      newRunRegistry(config.RunStateRetention, config.SSEMaxBufferedBytes, config.MaxConcurrentRuns).withSteerLimit(config.SteerMaxPending),
+		runs:                      newRunRegistry(config.RunStateRetention, config.SSEMaxBufferedBytes, config.MaxConcurrentRuns).withSteerLimit(config.SteerMaxPending).withRetentionLimits(config.RunStateMaxFinished, config.RunStateMaxBytes),
 		gate:                      gate,
 		forkNameMaxBytes:          config.ForkNameMaxBytes,
 		serverBudget:              serverBudget,

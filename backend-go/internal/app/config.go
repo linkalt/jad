@@ -160,6 +160,8 @@ func LoadConfig(options sessionfs.LoadOptions) (Config, error) {
 			MaxRequestFiles:            loaded.Server.MaxRequestFiles,
 			MaxRequestFileBytes:        loaded.Server.MaxRequestFileBytes,
 			MaxConcurrentRuns:          loaded.Server.MaxConcurrentRuns,
+			RunStateMaxFinished:        loaded.Server.RunStateMaxFinished,
+			RunStateMaxBytes:           loaded.Server.RunStateMaxBytes,
 			RunContentMemoryBytes:      loaded.Server.RunContentMemoryBytes,
 			RunContentFallbackMaxBytes: loaded.Server.RunContentFallbackMaxBytes,
 			RunContentWriteBatchBytes:  loaded.Server.RunContentWriteBatchBytes,

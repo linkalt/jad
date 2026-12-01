@@ -39,6 +39,20 @@
           "default": 30000,
           "description": "How long a finished run stays attachable, so a browser reload can still catch its completion."
         },
+        "run_state_max_finished": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000,
+          "default": 256,
+          "description": "Go backend only. The most finished runs kept attachable across all sessions within run_state_retention_ms. Past it the oldest finished run is dropped early; its result stays in the transcript. 0 means no cap."
+        },
+        "run_state_max_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1073741824,
+          "default": 33554432,
+          "description": "Go backend only. The most bytes the finished runs kept attachable may hold together (their replayed events, last message and live tool images); past it the oldest finished run is dropped early. It also caps the live tool images one run keeps for the browser: the oldest calls' images are dropped first, and one call's images larger than the cap are not kept. 0 means no cap."
+        },
         "tool_stream_interval_ms": {
           "type": "integer",
           "minimum": 0,
@@ -224,8 +238,8 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 1024,
-          "default": 0,
-          "description": "Go backend only. The most runs that may be running at the same time across all sessions. A run start beyond it is refused with HTTP 429 and a Retry-After of 5 seconds, and nothing is changed. 0 means no cap. Runs of sub-agents are not counted; they are part of their parent run. Nested profile_message runs are not counted either."
+          "default": 64,
+          "description": "Go backend only. The most runs that may be running at the same time across all sessions. A run start beyond it is refused with HTTP 429 and a Retry-After of 5 seconds, and nothing is changed. Default 64; an explicit 0 means no cap. Runs of sub-agents are not counted; they are part of their parent run. Nested profile_message runs are not counted either."
         },
         "budget": {
           "type": "object",

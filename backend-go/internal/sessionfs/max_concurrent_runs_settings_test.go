@@ -6,13 +6,14 @@ import (
 	"testing"
 )
 
-func TestMaxConcurrentRunsDefaultsToNoCapAndTakesBounds(t *testing.T) {
-	if defaults := Defaults(); defaults.MaxConcurrentRuns != 0 {
-		t.Fatalf("default = %d, want 0 (no cap)", defaults.MaxConcurrentRuns)
+func TestMaxConcurrentRunsDefaultsTo64AndTakesBounds(t *testing.T) {
+	if defaults := Defaults(); defaults.MaxConcurrentRuns != 64 {
+		t.Fatalf("default = %d, want 64", defaults.MaxConcurrentRuns)
 	}
-	if got := loadServerSetting(t, `{}`); got.MaxConcurrentRuns != 0 {
-		t.Fatalf("unset key = %d, want 0", got.MaxConcurrentRuns)
+	if got := loadServerSetting(t, `{}`); got.MaxConcurrentRuns != 64 {
+		t.Fatalf("unset key = %d, want 64", got.MaxConcurrentRuns)
 	}
+	// An explicit 0 turns the cap off.
 	for _, want := range []int{0, 1, 64, 1024} {
 		got := loadServerSetting(t, `{"max_concurrent_runs":`+strconv.Itoa(want)+`}`)
 		if got.MaxConcurrentRuns != want {
@@ -31,8 +32,8 @@ func TestMaxConcurrentRunsRefusesNonIntegersAndReadsNullAsAbsent(t *testing.T) {
 		}
 	}
 	// Like every other key of the server section, null means the key is absent.
-	if got := loadServerSetting(t, `{"max_concurrent_runs":null}`); got.MaxConcurrentRuns != 0 {
-		t.Fatalf("null = %d, want the default 0", got.MaxConcurrentRuns)
+	if got := loadServerSetting(t, `{"max_concurrent_runs":null}`); got.MaxConcurrentRuns != 64 {
+		t.Fatalf("null = %d, want the default 64", got.MaxConcurrentRuns)
 	}
 }
 

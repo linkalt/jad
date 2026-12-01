@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"jad/backend-go/internal/webui"
@@ -24,15 +25,55 @@ func (r *activeRun) keepLiveImages(item json.RawMessage, part webui.Part) {
 		return
 	}
 	images := make([]SessionImage, 0, len(decoded))
+	var added int64
 	for _, image := range decoded {
 		images = append(images, SessionImage{ContentType: image.ContentType, Data: image.Data})
+		added += liveImageBytes(image.ContentType, image.Data)
+	}
+	var limit int64
+	if r.registry != nil {
+		limit = r.registry.maxFinishedBytes
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// A call's new images replace its old ones.
+	r.dropLiveImagesLocked(part.CallID)
+	if limit > 0 {
+		// One call's images larger than the whole cap are not kept; the oldest calls'
+		// images make room for the rest (server.run_state_max_bytes).
+		if added > limit {
+			return
+		}
+		for len(r.liveImageOrder) > 0 && r.liveImagesBytes+added > limit {
+			r.dropLiveImagesLocked(r.liveImageOrder[0])
+		}
+	}
 	if r.liveImages == nil {
 		r.liveImages = make(map[string][]SessionImage)
 	}
 	r.liveImages[part.CallID] = images
+	r.liveImagesBytes += added
+	r.liveImageOrder = append(r.liveImageOrder, part.CallID)
+}
+
+// dropLiveImagesLocked forgets the images of one call. The caller holds r.mu.
+func (r *activeRun) dropLiveImagesLocked(callID string) {
+	images, ok := r.liveImages[callID]
+	if !ok {
+		return
+	}
+	for _, image := range images {
+		r.liveImagesBytes -= liveImageBytes(image.ContentType, image.Data)
+	}
+	delete(r.liveImages, callID)
+	if index := slices.Index(r.liveImageOrder, callID); index >= 0 {
+		r.liveImageOrder = slices.Delete(r.liveImageOrder, index, index+1)
+	}
+}
+
+// liveImageBytes is what one kept image counts against server.run_state_max_bytes.
+func liveImageBytes(contentType string, data []byte) int64 {
+	return int64(len(contentType) + len(data))
 }
 
 func (r *activeRun) liveImage(callID string, index int) (SessionImage, bool) {

@@ -37,8 +37,11 @@ func TestLoadConfigAppliesRootSettingsAndEnvironmentOverrides(t *testing.T) {
 	if config.HTTP.APIToken != integrationAPIToken || config.HTTP.MaxBodyBytes != 8192 || config.HTTP.RunStateRetention != 0 || !config.HTTP.AllowZeroRunStateRetention {
 		t.Errorf("HTTP settings = %+v", config.HTTP)
 	}
-	if config.HTTP.MaxConcurrentRuns != 0 {
-		t.Errorf("max concurrent runs = %d, want the default 0 (no cap)", config.HTTP.MaxConcurrentRuns)
+	if config.HTTP.MaxConcurrentRuns != 64 {
+		t.Errorf("max concurrent runs = %d, want the default 64", config.HTTP.MaxConcurrentRuns)
+	}
+	if config.HTTP.RunStateMaxFinished != 256 || config.HTTP.RunStateMaxBytes != 32<<20 {
+		t.Errorf("finished run caps = %d runs, %d bytes; want the defaults 256 and 32 MiB", config.HTTP.RunStateMaxFinished, config.HTTP.RunStateMaxBytes)
 	}
 	if config.HTTP.ToolStreamInterval != 17*time.Millisecond {
 		t.Errorf("tool stream interval = %s, want 17ms", config.HTTP.ToolStreamInterval)
@@ -92,6 +95,19 @@ func TestLoadConfigPassesMaxConcurrentRunsToTheHTTPConfig(t *testing.T) {
 	}
 	if config.HTTP.MaxConcurrentRuns != 7 {
 		t.Fatalf("HTTP.MaxConcurrentRuns = %d, want 7 from server.max_concurrent_runs", config.HTTP.MaxConcurrentRuns)
+	}
+}
+
+func TestLoadConfigPassesTheFinishedRunCapsToTheHTTPConfig(t *testing.T) {
+	cwd := t.TempDir()
+	setting := `{"session_roots":[{"id":"work","path":"sessions"}],"server":{"max_concurrent_runs":0,"run_state_max_finished":9,"run_state_max_bytes":4096}}`
+	global := writeWorkspaceSetting(t, cwd, setting)
+	config, err := LoadConfig(sessionfs.LoadOptions{WorkingDir: cwd, GlobalDir: global, Environment: map[string]string{"JAD_API_TOKEN": integrationAPIToken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.HTTP.MaxConcurrentRuns != 0 || config.HTTP.RunStateMaxFinished != 9 || config.HTTP.RunStateMaxBytes != 4096 {
+		t.Fatalf("HTTP caps = %d concurrent, %d finished, %d bytes; want 0, 9 and 4096", config.HTTP.MaxConcurrentRuns, config.HTTP.RunStateMaxFinished, config.HTTP.RunStateMaxBytes)
 	}
 }
 
