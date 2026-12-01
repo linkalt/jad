@@ -770,7 +770,9 @@ cover (by default it covers only `exec` and `tool_smith`: hooks, MCP stdio serve
 extension tools are outside any sandbox); the `profile_transcript` tool's `file://` source when
 `allow_file` is on and no sandbox hides the path; and the local admin HTTP API and UI, which
 see every workspace by design and which an agent with network access can call to change
-config (a separate hardening task; the phase 5 UI and the docs must say so).
+config. T-104 hardened it: a non-loopback bind is refused without `server.allow_insecure_tcp`, a
+wildcard bind is always refused, and the token and cross-site guard apply to every route; an
+unsandboxed agent with loopback network access and the token can still call it.
 
 ## 7. Phases
 
@@ -828,8 +830,14 @@ golden changes; an in-process writer is found that takes a model-chosen path.
 
 ## 8. Not built
 
-Global profiles; automatic workspace discovery; adding workspaces without restart;
-confidentiality against same-user processes; admin API hardening; profile import command.
+Global profiles; automatic workspace discovery; confidentiality against same-user processes;
+profile import command.
+
+T-104 delivered the two items that this list once held, and more (`WS-01`, `WS-09`, `WS-11`): a workspace
+is added or reloaded at run time (`POST /api/workspaces`, `POST /api/workspaces/reload`, live
+`global.json`/`workspace.json` rules and `libraries.tool_definition_paths`), the admin listener is
+hardened (`server.allow_insecure_tcp`; wildcard binds always refused; bearer token and cross-site
+guard on every route), and the `jad key` command issues and manages remote keys.
 
 ## 9. Questions settled by jad/decider
 
@@ -2409,7 +2417,10 @@ isolated run). They were one folder in the first layout and are now separate.
   sandboxed start (T-104 SEC-26).
 - **Worktree write paths (G-S2-1, closed in T-104 SEC-26).** In a worktree run's write paths,
   `{workspace_dir}` and paths inside the run's own folder name the worktree, and paths beside that
-  folder in `W` are left out, so the run never writes `W`; read and hidden paths keep `W`.
+  folder in `W` are left out, so the run never writes `W`. Hidden paths keep `W`. Read paths inside
+  the session folder move into the worktree (T-104 `SEC-12`), keeping `sessionfs.GitCommonDir`
+  readable when the moved path originally held it; an explicit configured read path that holds the
+  session folder (for example a parent directory) stays as configured.
 - **Spill folder (D5, D7).** A restricted sandbox (read paths other than `/`) mounts the call's own
   spill folder read-only without being listed, made on the host only where shown. The samples
   `reader.json` and `workspace-writer.json` stay tight and do not list `{profile_state}`.

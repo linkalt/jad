@@ -421,7 +421,9 @@ non-isolated session has by default.
   read-write **[estimate: from bwrap's source-follows-symlinks behaviour, not reproduced]**. *Fix:* jad
   resolves each write path, refuses one whose resolved form lies outside the run's roots, and passes
   it to bwrap by file descriptor (`--bind-fd`, opened `O_PATH|O_NOFOLLOW`) — to verify in Phase 0
-  that the installed bwrap has `--bind-fd`.
+  that the installed bwrap has `--bind-fd`. *T-104 `SEC-05` delivered this* with `openat2`-pinned
+  bind fds for bwrap (the launcher of a holder too, through `worktree.Launch.ExtraFiles`), which
+  supersedes the Phase-0 `--bind-fd` verification note.
 
 ### 7.3 The remaining questions of the brief
 
@@ -809,8 +811,9 @@ Each phase ends with its tests, `verify-go.sh` and a DECISIONS entry.
   read list.
 - **Agents' git** cannot make branches or tags (D13).
 - **Unverified here:** reflink costs, macOS, cold caches, large repositories, submodules and Git LFS
-  (still unproven since DECISIONS 2026-11-04), `--bind-fd`, the S3 and S5 attacks (reasoned, not
-  reproduced).
+  (still unproven since DECISIONS 2026-11-04), the S3 and S5 attacks (reasoned, not
+  reproduced). T-104 `SEC-05` delivered `openat2`-pinned bwrap binds (no longer unverified), and
+  `SEC-06` closed a configured `core.hooksPath` and a configured `worktree.dir`.
 - Unresolved decisions: §R6.
 
 ---

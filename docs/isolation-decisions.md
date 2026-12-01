@@ -142,6 +142,8 @@ What P1 changed, and where it departs from the design text:
    `config.worktree` are read-only when they exist. Not covered: a `core.hooksPath` that the
    repository's config already points into the workspace (for example husky's `.githooks`) stays
    writable under `{workspace}`; jad's own host git ignores it (item 1), the user's git does not.
+   *T-104 `SEC-06` closed this:* a configured `core.hooksPath` inside a writable folder is bound
+   read-only.
 3. **S3** — `{tmp}` is the call's own folder `<temp>/jad-sandbox-<uid>/<16 hex>` (0700, owner
    checked), keyed by session key, workspace root **and plan-mode form**: the design keys it per
    session and run only; the form is added because a `read_only`/plan-mode call sharing a folder with
@@ -156,6 +158,7 @@ What P1 changed, and where it departs from the design text:
 4. **S4** — `<common>/worktrees` and `<common>/jad-worktrees` are hidden (empty, read-only) in every
    sandbox; the call's own admin folder and own run folder are shown again, writable when they were.
    A configured `tools.native.subagent.worktree.dir` outside the common directory is not hidden.
+   *T-104 `SEC-06` closed this:* such a directory is hidden too, except the call's own run.
 5. **S5** — **not** `--bind-fd`: a writable path is left out of the binds when resolving it, name by
    name, looks a name up in a folder another writable path covers (so a sandboxed call could have
    renamed or replaced it). The covering bind already makes whatever is really there writable, so
@@ -164,7 +167,10 @@ What P1 changed, and where it departs from the design text:
    sandboxes without passing descriptors through every launch path (MCP's `SandboxCommand` has no way
    to pass files). Left open: a swap by a *different* session whose writable set covers this
    session's writable path's parent, during the microseconds between resolving and bwrap's own open;
-   `--bind-fd` (present here, P0) would close it and stays the follow-up. Changed behaviour: a
+   `--bind-fd` (present here, P0) would close it and stays the follow-up. *T-104 `SEC-05` closed this
+   follow-up:* bwrap gets `openat2`-pinned bind fds (`--bind-fd`/`--ro-bind-fd`, and the holder's
+   launcher through `ExtraFiles`); a holder launch resolves inside the holder's mount, and
+   read-only and network covers stay bound by name. Changed behaviour: a
    writable path that is a symlink out of another writable path (e.g. `{workspace}/cache` →
    `~/.cache`) is no longer made writable; list its target instead.
 6. **U1** — hooks fired for a tool call (`pre_tool`/`post_tool`, `post_edit`) start in
@@ -283,8 +289,8 @@ bwrap 0.9.0; nothing was run on macOS.
 12. **`jad check`** starts sandboxes that differ only in their per-session read-only paths once.
 
 Not done in P2 (later phases or follow-ups): `isolation.materialize/share_paths` (P4) and delegated
-profile-run isolation (P3 remainder; `isolation.base` came with P3); per-call `sandbox` / `sandbox_choice` (P2b); `--bind-fd` for S5;
-seatbelt read rules on a Mac. (The agent-specific tool descriptions and toolset MCP servers were
+profile-run isolation (P3 remainder; `isolation.base` came with P3); per-call `sandbox` / `sandbox_choice` (P2b); `--bind-fd` for S5
+(done in T-104 `SEC-05`: `openat2`-pinned bwrap bind fds); seatbelt read rules on a Mac. (The agent-specific tool descriptions and toolset MCP servers were
 done as a P2 follow-up; see item 6.)
 
 ## P3 implementation, sub-agent runs (2026-11-09)
