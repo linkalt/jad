@@ -2179,7 +2179,7 @@
           "minimum": 0,
           "maximum": 1099511627776,
           "default": 268435456,
-          "description": "Go backend only. The most the request and response files in the http_debug directory may hold. When a run starts logging, the oldest files beyond it are removed. 0 keeps everything."
+          "description": "Go backend only. The most the request and response files in the http_debug directory may hold. The limit is enforced when logging starts and then continuously: whenever the files written since push the total over it, and on a periodic rescan (every 30 seconds, on the next write) that also counts files another process added to the directory. The oldest finished files beyond it are removed; a body file still being written is kept until its response is closed. 0 keeps everything."
         }
       },
       "additionalProperties": true

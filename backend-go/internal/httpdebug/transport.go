@@ -2,8 +2,10 @@ package httpdebug
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -27,7 +29,7 @@ const bodyFileSuffix = ".body"
 var (
 	sensitiveHeaderPattern = regexp.MustCompile(`(?i)(?:authorization|api[-_]?key|token|secret|cookie|set-cookie|proxy-authorization)`)
 	debugFilePattern       = regexp.MustCompile(`^(?:request|response)([0-9]+)$`)
-	debugAnyFilePattern    = regexp.MustCompile(`^(?:request|response)[0-9]+(?:\.body)?$`)
+	debugAnyFilePattern    = regexp.MustCompile(`^(?:request|response)([0-9]+)(?:\.body)?$`)
 	sensitiveQueryPattern  = regexp.MustCompile(`(?i)(?:key|token|secret|signature|sig|password|passwd|auth|credential)`)
 )
 
@@ -43,8 +45,11 @@ type Settings struct {
 	IncludeResponseHeaders bool
 	IncludeResponseBody    bool
 	MaxBodyBytes           int64
-	// MaxTotalBytes bounds the request and response files kept in the directory: when a
-	// run starts logging, the oldest files beyond it are removed. 0 keeps everything.
+	// MaxTotalBytes bounds the request and response files kept in the directory. The
+	// oldest files beyond it are removed when logging starts, whenever the files written
+	// since push the total over it, and on a periodic rescan that also catches another
+	// process writing to the same directory. A body file still being written is never
+	// removed; it is pruned once it is closed. 0 keeps everything.
 	MaxTotalBytes int64
 }
 
@@ -293,8 +298,7 @@ func (c *responseBodyCapture) capture(chunk []byte) {
 		if c.file != nil {
 			if _, err := c.file.Write(chunk); err != nil {
 				c.logger.log.Warn("unable to write HTTP debug body", slog.String("record", c.fileName), slog.Any("error", err))
-				_ = c.file.Close()
-				c.file = nil
+				c.closeFileLocked()
 			}
 		}
 		c.written += int64(len(chunk))
@@ -302,6 +306,17 @@ func (c *responseBodyCapture) capture(chunk []byte) {
 	if c.written >= c.maxBytes {
 		c.finishLocked(true)
 	}
+}
+
+// closeFileLocked closes the body file once and releases it to the logger, which may
+// then prune it. Callers hold c.mu.
+func (c *responseBodyCapture) closeFileLocked() {
+	if c.file == nil {
+		return
+	}
+	_ = c.file.Close()
+	c.file = nil
+	c.logger.finishBodyFile(c.fileName+bodyFileSuffix, c.written)
 }
 
 func (c *responseBodyCapture) finish(truncated bool) {
@@ -317,10 +332,7 @@ func (c *responseBodyCapture) finishLocked(truncated bool) {
 	if c.written >= c.maxBytes {
 		truncated = true
 	}
-	if c.file != nil {
-		_ = c.file.Close()
-		c.file = nil
-	}
+	c.closeFileLocked()
 	c.record["body_bytes"] = c.written
 	c.record["body_truncated"] = truncated
 	c.finished = true
@@ -342,10 +354,37 @@ type fileLogger struct {
 	writing        bool
 	pending        sync.WaitGroup
 	log            *slog.Logger
+
+	// Pruning state, guarded by mu. trackedBytes is the bytes believed to be in the
+	// directory: exact after every prune scan, then grown by what this logger writes.
+	// unprunableBytes is what the last scan could not remove (open body files, failed
+	// removals), so a file above the cap by itself does not cause a rescan per write.
+	// addedBytes only grows with what this logger writes, so a scan can keep the bytes
+	// written while it ran. activeFiles counts the body files that are open for writing.
+	addedBytes      int64
+	trackedBytes    int64
+	unprunableBytes int64
+	lastPrune       time.Time
+	activeFiles     map[string]int
+	// now and pruneInterval make the periodic rescan testable without sleeping.
+	now           func() time.Time
+	pruneInterval time.Duration
 }
 
+// defaultPruneInterval is how often a write also rescans the directory, so files that
+// another process added there are counted. There is no timer: an idle logger does nothing.
+const defaultPruneInterval = 30 * time.Second
+
 func newFileLogger(directory string, maxTotalBytes int64, logger *slog.Logger) *fileLogger {
-	return &fileLogger{directory: directory, maxTotalBytes: maxTotalBytes, nextID: 1, log: logger}
+	return &fileLogger{
+		directory:     directory,
+		maxTotalBytes: maxTotalBytes,
+		nextID:        1,
+		log:           logger,
+		activeFiles:   map[string]int{},
+		now:           time.Now,
+		pruneInterval: defaultPruneInterval,
+	}
 }
 
 func (l *fileLogger) reserve() int64 {
@@ -358,6 +397,10 @@ func (l *fileLogger) reserve() int64 {
 }
 
 func (l *fileLogger) initialize() {
+	// a directory that cannot be read now is not rescanned on every write either
+	l.mu.Lock()
+	l.lastPrune = l.now()
+	l.mu.Unlock()
 	if err := os.MkdirAll(l.directory, 0o700); err != nil {
 		l.log.Warn("unable to initialize HTTP debug directory", slog.String("directory", l.directory), slog.Any("error", err))
 		return
@@ -389,40 +432,130 @@ func (l *fileLogger) initialize() {
 	}
 }
 
-// prune removes the oldest request and response files until the rest fit in maxTotalBytes.
+// shouldPrune reports whether the write that just finished calls for a scan: the files
+// written since put the tracked total over the cap with something removable among them
+// (or a closed body file made its bytes removable), or the periodic rescan is due.
+func (l *fileLogger) shouldPrune() bool {
+	if l.maxTotalBytes <= 0 {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.trackedBytes > l.maxTotalBytes && l.trackedBytes > l.unprunableBytes {
+		return true
+	}
+	return l.pruneInterval > 0 && l.now().Sub(l.lastPrune) >= l.pruneInterval
+}
+
+// addTrackedBytes counts bytes just written to the directory.
+func (l *fileLogger) addTrackedBytes(delta int64) {
+	if l.maxTotalBytes <= 0 || delta == 0 {
+		return
+	}
+	l.mu.Lock()
+	l.trackedBytes += delta
+	l.addedBytes += delta
+	l.mu.Unlock()
+}
+
+// prune rescans the directory, reconciles the tracked total with it and removes the
+// oldest finished request and response files until the rest fit in maxTotalBytes. Only
+// initialize and the single write goroutine call it, so scans never overlap.
 func (l *fileLogger) prune(entries []os.DirEntry) {
+	l.mu.Lock()
+	addedBefore := l.addedBytes
+	l.mu.Unlock()
 	type kept struct {
 		name    string
+		id      int64
 		size    int64
 		modTime time.Time
 	}
 	var files []kept
 	var total int64
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() || !debugAnyFilePattern.MatchString(entry.Name()) {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		match := debugAnyFilePattern.FindStringSubmatch(entry.Name())
+		if match == nil {
 			continue
 		}
 		info, err := entry.Info()
 		if err != nil {
 			continue
 		}
-		files = append(files, kept{entry.Name(), info.Size(), info.ModTime()})
+		id, _ := strconv.ParseInt(match[1], 10, 64)
+		files = append(files, kept{entry.Name(), id, info.Size(), info.ModTime()})
 		total += info.Size()
 	}
-	if total <= l.maxTotalBytes {
+	// Snapshot after the scan: a body file is registered before it is created, so every
+	// open one that the scan saw is in the snapshot and is never removed here.
+	l.mu.Lock()
+	active := make(map[string]bool, len(l.activeFiles))
+	for name := range l.activeFiles {
+		active[name] = true
+	}
+	l.mu.Unlock()
+
+	var unprunable int64 // removal failures
+	var skipped []kept   // open body files the scan had to leave
+	if total > l.maxTotalBytes {
+		sort.Slice(files, func(i, j int) bool {
+			if !files[i].modTime.Equal(files[j].modTime) {
+				return files[i].modTime.Before(files[j].modTime)
+			}
+			if files[i].id != files[j].id {
+				return files[i].id < files[j].id
+			}
+			return files[i].name < files[j].name
+		})
+		for _, file := range files {
+			if total <= l.maxTotalBytes {
+				break
+			}
+			if active[file.name] {
+				skipped = append(skipped, file)
+				continue
+			}
+			err := os.Remove(filepath.Join(l.directory, file.name))
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				l.log.Warn("unable to prune HTTP debug file", slog.String("name", file.name), slog.Any("error", err))
+				unprunable += file.size
+				continue
+			}
+			// a file another writer already removed is gone all the same
+			total -= file.size
+		}
+	}
+	l.mu.Lock()
+	// An open file counts as unprunable only if it is still open: one closed since the
+	// snapshot is removable, and finishBodyFile's reset must not be overwritten here.
+	for _, file := range skipped {
+		if l.activeFiles[file.name] > 0 {
+			unprunable += file.size
+		}
+	}
+	// bytes written while the scan ran may or may not be in total: count them, so the
+	// tracked size can be too high (one extra scan) but never too low
+	l.trackedBytes = total + (l.addedBytes - addedBefore)
+	l.unprunableBytes = unprunable
+	l.lastPrune = l.now()
+	l.mu.Unlock()
+}
+
+// pruneDirectory is the write-driven scan: it lists the directory and prunes it.
+func (l *fileLogger) pruneDirectory() {
+	entries, err := os.ReadDir(l.directory)
+	if err != nil {
+		l.log.Warn("unable to read HTTP debug directory", slog.String("directory", l.directory), slog.Any("error", err))
+		// do not retry on every write: wait for the next interval
+		l.mu.Lock()
+		l.lastPrune = l.now()
+		l.mu.Unlock()
 		return
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].modTime.Before(files[j].modTime) })
-	for _, file := range files {
-		if total <= l.maxTotalBytes {
-			return
-		}
-		if err := os.Remove(filepath.Join(l.directory, file.name)); err != nil {
-			l.log.Warn("unable to prune HTTP debug file", slog.String("name", file.name), slog.Any("error", err))
-			continue
-		}
-		total -= file.size
-	}
+	l.prune(entries)
 }
 
 func (l *fileLogger) enqueue(name string, record map[string]any) {
@@ -455,23 +588,68 @@ func (l *fileLogger) writeQueue() {
 		l.queue = l.queue[1:]
 		l.mu.Unlock()
 
-		err := os.WriteFile(filepath.Join(l.directory, entry.name), entry.data, 0o600)
+		path := filepath.Join(l.directory, entry.name)
+		var previous int64
+		if l.maxTotalBytes > 0 {
+			// a rewritten record replaces its earlier bytes rather than adding to them
+			if info, statErr := os.Stat(path); statErr == nil {
+				previous = info.Size()
+			}
+		}
+		err := os.WriteFile(path, entry.data, 0o600)
 		if err != nil {
-			l.log.Warn("unable to write HTTP debug file", slog.String("path", filepath.Join(l.directory, entry.name)), slog.Any("error", err))
+			l.log.Warn("unable to write HTTP debug file", slog.String("path", path), slog.Any("error", err))
+		} else {
+			l.addTrackedBytes(int64(len(entry.data)) - previous)
+		}
+		if l.shouldPrune() {
+			l.pruneDirectory()
 		}
 		l.pending.Done()
 	}
 }
 
 // createBodyFile opens the raw body file of a record, or returns nil (and logs) when it
-// cannot, so the response is still passed through untouched.
+// cannot, so the response is still passed through untouched. The file counts as active,
+// and is never pruned, until finishBodyFile releases it.
 func (l *fileLogger) createBodyFile(name string) *os.File {
-	file, err := os.OpenFile(filepath.Join(l.directory, name+bodyFileSuffix), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	fileName := name + bodyFileSuffix
+	// registered before the file exists, so a scan that sees the file also sees this
+	l.mu.Lock()
+	l.activeFiles[fileName]++
+	l.mu.Unlock()
+	file, err := os.OpenFile(filepath.Join(l.directory, fileName), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		l.log.Warn("unable to create HTTP debug body file", slog.String("record", name), slog.Any("error", err))
+		l.releaseActive(fileName)
 		return nil
 	}
 	return file
+}
+
+func (l *fileLogger) releaseActive(fileName string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.activeFiles[fileName] <= 1 {
+		delete(l.activeFiles, fileName)
+		return
+	}
+	l.activeFiles[fileName]--
+}
+
+// finishBodyFile releases a body file that createBodyFile opened and that its writer has
+// now closed, with written bytes in it: it becomes prunable, and the next write (the
+// record that describes it is queued right after) scans if the total is over the cap.
+func (l *fileLogger) finishBodyFile(fileName string, written int64) {
+	l.releaseActive(fileName)
+	if l.maxTotalBytes <= 0 {
+		return
+	}
+	l.mu.Lock()
+	l.trackedBytes += written
+	l.addedBytes += written
+	l.unprunableBytes = 0
+	l.mu.Unlock()
 }
 
 func (l *fileLogger) writeBodyFile(name string, data []byte) bool {
@@ -480,5 +658,6 @@ func (l *fileLogger) writeBodyFile(name string, data []byte) bool {
 		l.log.Warn("unable to write HTTP debug body file", slog.String("path", path), slog.Any("error", err))
 		return false
 	}
+	l.addTrackedBytes(int64(len(data)))
 	return true
 }
