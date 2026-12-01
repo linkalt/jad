@@ -215,11 +215,26 @@ func buildAgentToolsets(config sessionfs.SessionConfig, locks *PathLocks, resour
 		if resources != nil {
 			taskStore, recordsStore = resources.Resources(derived)
 		}
-		loaded, definitions, _, err := buildNativeTools(derived, locks, taskStore, recordsStore, asyncHost, nil, config.LazyTools())
+		// A toolset that owns its lazy tools gates its own extension tools with its own entries
+		// (before its hooks, as the owner's are), and its script bridge is narrowed by the owner's
+		// tools.deny only: the owner's allow and lazy list are the owner's view, and each agent's
+		// own tools (ExecutionContext.RunTools) narrow what a script reaches. Any other toolset
+		// keeps the owner's view.
+		var lazy *tools.LazySet
+		lazyEntries := config.LazyTools()
+		if entries, owned := OwnedLazyEntries(derived); owned {
+			lazy, lazyEntries = tools.NewLazySet(entries, int(derived.NativeLoadTool.SummaryBytes), nil), nil
+			derived.ProfileTools = sessionfs.ProfileToolSettings{Restricted: len(config.ProfileTools.Deny) > 0, Deny: config.ProfileTools.Deny}
+		}
+		loaded, definitions, _, err := buildNativeTools(derived, locks, taskStore, recordsStore, asyncHost, lazy, lazyEntries)
 		if err != nil {
 			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("toolset %s: %v", id, err)}
 		}
-		built[id] = subagentToolset{native: loaded, descriptions: sandboxBaseDescriptions(definitions)}
+		owned, err := newOwnedLoadTool(derived, definitions)
+		if err != nil {
+			return nil, &sessionfs.ConfigError{Message: fmt.Sprintf("toolset %s: %v", id, err)}
+		}
+		built[id] = subagentToolset{native: loaded, descriptions: sandboxBaseDescriptions(definitions), owned: owned}
 	}
 	return built, nil
 }

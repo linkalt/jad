@@ -138,6 +138,11 @@ type subagentAgent struct {
 	// descriptions are the base descriptions of the sandbox-described tools of its pool
 	// (sandboxBaseDescriptions), for the catalog of a sandbox choice (childCatalogSections).
 	descriptions map[string]string
+	// owned is set when the agent's toolset owns its lazy tools (ownedLoadTool); loadTool is then
+	// the agent's own load_tool (bindOwnedLoadTool, nil when it gets none), which its catalogs hold
+	// instead of the owner's.
+	owned    *ownedLoadTool
+	loadTool *tools.Tool
 }
 
 // changesWorkspace reports whether a run of the agent can change the session's own files
@@ -287,9 +292,13 @@ func (m *SubagentMCP) SetRunMCP(load RunMCPLoader) {
 // ToolsetMCP is the MCP tools loaded for one toolset: the raw tools, as the toolset's own manager
 // listed them, and the hooks of the toolset's profile. The subagent tool gates a tool with the
 // owner's lazy set and then hooks it with Hooks, so the hooks wrap the gate as they do for the owner.
+// Owned and Lazy are OwnedLazyEntries of the toolset's config: a toolset that owns its lazy tools has
+// its tools gated with its own entries instead, and the owner's set gates none of them.
 type ToolsetMCP struct {
 	Tools []tools.Tool
 	Hooks sessionfs.HooksSettings
+	Owned bool
+	Lazy  []string
 }
 
 // BindToolsets is Bind plus the MCP tools loaded for each toolset an agent names, by
@@ -335,12 +344,17 @@ type MCPCopies struct {
 // set's one-shot Gate: a toolset's copy of a tool with the ID of an owner's lazy tool is gated as
 // well (it wraps the toolset's copy, so the toolset's connection and hooks stay), and building the
 // copies twice from one set gates both. The hooks wrap the gate, so a refused lazy call still fires
-// them once. lazy is the owner's set after it bound the session tools; nil gates nothing. It starts
+// them once. lazy is the owner's set after it bound the session tools; nil gates nothing. A toolset
+// that owns its lazy tools (ToolsetMCP.Owned) is gated with its own entries, never with lazy. It starts
 // no server and changes neither the set nor the listed tools.
 func NewMCPCopies(session []tools.Tool, toolsets map[string]ToolsetMCP, lazy *tools.LazySet, hooks sessionfs.HooksSettings, apiKeyEnv string) MCPCopies {
 	copies := MCPCopies{session: mcpCopiesOf(session, lazy, hooks, apiKeyEnv), toolsets: make(map[string][]tools.Tool, len(toolsets))}
 	for key, loaded := range toolsets {
-		copies.toolsets[key] = mcpCopiesOf(loaded.Tools, lazy, loaded.Hooks, apiKeyEnv)
+		set := lazy
+		if loaded.Owned {
+			set = ownedLazySet(loaded.Lazy, loaded.Tools)
+		}
+		copies.toolsets[key] = mcpCopiesOf(loaded.Tools, set, loaded.Hooks, apiKeyEnv)
 	}
 	return copies
 }
@@ -434,6 +448,8 @@ type subagentToolset struct {
 	native []tools.Tool
 	// descriptions are the base descriptions of its sandbox-described tools (sandboxBaseDescriptions).
 	descriptions map[string]string
+	// owned is its own load_tool config when it owns its lazy tools (newOwnedLoadTool); nil otherwise.
+	owned *ownedLoadTool
 }
 
 // childNativePool is the native and extension tools a child may be offered: every one the owner
@@ -523,13 +539,14 @@ func newSubagentToolProfiles(settings sessionfs.NativeSubagentSettings, parentTo
 	}
 	for _, agent := range settings.Agents {
 		agentPool, agentDescriptions := pool, descriptions
+		var owned *ownedLoadTool
 		toolsetKey := agent.ToolsetKey()
 		if toolsetKey != "" {
 			toolset, built := toolsets[toolsetKey]
 			if !built {
 				return tools.Tool{}, fmt.Errorf("tools.native.subagent.agents.%s.toolset %q was not loaded", agent.Name, toolsetKey)
 			}
-			agentPool, agentDescriptions = childNativePool(toolset.native), toolset.descriptions
+			agentPool, agentDescriptions, owned = childNativePool(toolset.native), toolset.descriptions, toolset.owned
 			// A toolset cannot set profile_message; the session's tool is offered to the agent as it is to the others.
 			for _, tool := range pool {
 				if tool.Definition.ID == profileMessageToolID {
@@ -542,6 +559,9 @@ func newSubagentToolProfiles(settings sessionfs.NativeSubagentSettings, parentTo
 			agentPool = describeAgentIsolation(agentPool)
 		}
 		entry, err := newSubagentAgent(agent, settings.DenyTools, agentPool, settings.MaxDepth >= 2)
+		if err == nil && owned != nil {
+			entry, err = owned.narrow(entry, settings.MaxDepth >= 2)
+		}
 		if err != nil {
 			if toolsetKey != "" {
 				err = fmt.Errorf("%w (its tools come from toolset %s)", err, toolsetKey)
@@ -701,6 +721,9 @@ func (s *subagentTool) buildAllCatalogs() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for index := range s.agents {
+		if err := s.bindOwnedLoadTool(&s.agents[index]); err != nil {
+			return err
+		}
 		if err := s.buildCatalogs(&s.agents[index]); err != nil {
 			return err
 		}
@@ -1092,10 +1115,11 @@ func (s *subagentTool) bindMCPLocked(copies MCPCopies) error {
 		}
 		agent.mcpTools = nil
 		for _, tool := range pool.ordered {
-			if !tools.ProfileShows(agent.filter, nil, tool.Definition) {
+			if !tools.ProfileShows(agent.filter, nil, tool.Definition) || (agent.owned != nil && agent.owned.unreachable(agent.filter, tool.Definition)) {
 				continue
 			}
-			// The copy is already gated by the owner's load_tool lazy set: a lazy tool is never in the
+			// The copy is already gated by the owner's load_tool lazy set, or by its toolset's own
+			// entries when the toolset owns its lazy tools (NewMCPCopies): a lazy tool is never in the
 			// child's tools array, and runs only through the child's load_tool (run).
 			agent.mcpTools = append(agent.mcpTools, tool)
 		}
@@ -1109,6 +1133,9 @@ func (s *subagentTool) bindMCPLocked(copies MCPCopies) error {
 	for index := range s.agents {
 		agent := &s.agents[index]
 		if err := s.checkAgentHasTools(agent); err != nil {
+			return err
+		}
+		if err := s.bindOwnedLoadTool(agent); err != nil {
 			return err
 		}
 		if err := s.buildCatalogs(agent); err != nil {
@@ -1131,7 +1158,12 @@ func (s *subagentTool) checkAgentHasTools(agent *subagentAgent) error {
 	if s.settings.MaxDepth >= 2 && tools.ProfileShows(agent.filter, nil, s.self.Definition) {
 		return nil
 	}
-	if s.loadTool != nil && tools.ProfileShows(agent.filter, nil, s.loadTool.Definition) {
+	// An agent whose toolset owns its lazy tools gets its own load_tool when its filter shows it (or
+	// when it has a lazy tool, which is counted above), never the owner's.
+	if agent.owned != nil && tools.ProfileShows(agent.filter, nil, agent.owned.definition) {
+		return nil
+	}
+	if agent.owned == nil && s.loadTool != nil && tools.ProfileShows(agent.filter, nil, s.loadTool.Definition) {
 		return nil
 	}
 	err := fmt.Errorf("tools.native.subagent.agents.%s has no tool to use: its tools lists and the profile's tools.deny leave none of the session's tools", agent.config.Name)

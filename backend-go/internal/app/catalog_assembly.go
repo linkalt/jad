@@ -60,7 +60,8 @@ func assembleRegisteredCatalog(config sessionfs.SessionConfig, parts catalogPart
 	owner.MCP = copies.Session()
 	// The children's catalogs are assembled here, from the same parts as the owner's: the lazy set,
 	// the owner's own load_tool (nil when the owner enables none; built from the owner's set and
-	// hooks, so a child lists, describes and runs the owner's lazy tools), the copies the owner's
+	// hooks, so a child lists, describes and runs the owner's lazy tools; an agent whose toolset owns
+	// its lazy tools gets a load_tool of its own instead, see native.OwnedLazyEntries), the copies the owner's
 	// catalog holds, and the loader that starts an isolated run's stdio MCP servers in its worktree
 	// (run_mcp.go). Each agent's catalogs are built once (the subagent tool was made by
 	// NewAssembledSubagentMCP, so it built none), each with the agent's own filter; the owner's

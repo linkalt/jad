@@ -762,6 +762,29 @@ func TestToolsetMCPToolsAskTheRouteForTheirSetKey(t *testing.T) {
 	}
 }
 
+// A toolset that owns its lazy tools (its load_tool lists toolsets) hands its own lazy entries with
+// its raw MCP tools, so the subagent tool gates the copies with them and not with the owner's set
+// (native.NewMCPCopies); any other toolset hands none and keeps the owner's set.
+func TestOwnedToolsetMCPCarriesItsOwnLazyEntries(t *testing.T) {
+	f := newLoaderFixture(t, sessionfs.SandboxIsolationMaterializeCheckout, nil)
+	defer f.finish()
+	config := f.config
+	owned := sessionfs.SessionConfig{WorkingDir: f.repo, MCPServers: f.config.MCPServers, NativeLoadTool: &sessionfs.NativeLoadToolSettings{Toolset: []string{"extra/lazy"}, ToolsetLazy: []string{"mcp:stdio:*"}, SummaryBytes: 256, LoadMax: 16}}
+	inherited := sessionfs.SessionConfig{WorkingDir: f.repo, MCPServers: f.config.MCPServers, NativeLoadTool: &sessionfs.NativeLoadToolSettings{SummaryBytes: 256, LoadMax: 16}}
+	config.AgentToolsets = map[string]sessionfs.SessionConfig{"extra/search": owned, "extra/plain": inherited}
+	config.NativeSubagent = &sessionfs.NativeSubagentSettings{Agents: []sessionfs.NativeSubagentAgent{{Name: "finder", Toolset: []string{"extra/search"}}, {Name: "plain", Toolset: []string{"extra/plain"}}}}
+	loaded, err := f.resolver.loadAgentToolsetMCP(context.Background(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded["extra/search"]; !got.Owned || fmt.Sprint(got.Lazy) != "[mcp:stdio:*]" || len(got.Tools) == 0 {
+		t.Fatalf("the owning toolset's MCP = owned %v, lazy %v, %d tools", got.Owned, got.Lazy, len(got.Tools))
+	}
+	if got := loaded["extra/plain"]; got.Owned || got.Lazy != nil {
+		t.Fatalf("a toolset that owns no lazy tools = owned %v, lazy %v", got.Owned, got.Lazy)
+	}
+}
+
 func mcpSandbox(tools []string, writes ...string) *sessionfs.SandboxSettings {
 	return &sessionfs.SandboxSettings{Backend: sessionfs.SandboxBackendBwrap, Executable: "bwrap", Tools: tools, ReadPaths: []string{"/"}, WritablePaths: writes}
 }

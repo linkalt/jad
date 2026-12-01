@@ -89,7 +89,11 @@ func (s *subagentTool) childCatalogSections(agent subagentAgent, key childCatalo
 		nested := s.nestedSelf()
 		sections.Subagent = &nested
 	}
-	if s.loadTool != nil && tools.ProfileShows(agent.filter, nil, s.loadTool.Definition) {
+	// An agent whose toolset owns its lazy tools holds its own load_tool (bindOwnedLoadTool), in
+	// every variant; the owner's is never offered to it.
+	if agent.owned != nil {
+		sections.LoadTool = agent.loadTool
+	} else if s.loadTool != nil && tools.ProfileShows(agent.filter, nil, s.loadTool.Definition) {
 		sections.LoadTool = s.loadTool
 	}
 	return sections

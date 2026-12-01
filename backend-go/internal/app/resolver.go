@@ -1099,8 +1099,10 @@ func (r *Resolver) loadAgentToolsetMCP(ctx context.Context, config sessionfs.Ses
 		if err != nil {
 			return nil, mapSessionError(&sessionfs.ConfigError{Message: fmt.Sprintf("%s: toolset %s: %v", config.SettingPath, view.Toolset, err)})
 		}
-		// Raw: the subagent tool gates each copy with the owner's lazy set, then hooks it with these hooks.
-		loaded[view.Key] = native.ToolsetMCP{Tools: mcpTools, Hooks: view.Config.Hooks}
+		// Raw: the subagent tool gates each copy with the owner's lazy set (with the toolset's own
+		// entries when it owns its lazy tools), then hooks it with these hooks.
+		entries, owned := native.OwnedLazyEntries(view.Config)
+		loaded[view.Key] = native.ToolsetMCP{Tools: mcpTools, Hooks: view.Config.Hooks, Owned: owned, Lazy: entries}
 	}
 	return loaded, nil
 }
