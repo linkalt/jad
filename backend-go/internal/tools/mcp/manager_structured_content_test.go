@@ -16,11 +16,18 @@ import (
 // given content array and structured content, and returns the parts of the tool result.
 func structuredContentResult(t *testing.T, contentJSON, structuredJSON string, maxResultBytes int) []outputPart {
 	t.Helper()
-	server, toolName := bodyLimitTestTool(t, "unused")
-	httpServer := bodyLimitTestServer(t, server, func(w http.ResponseWriter, id json.RawMessage) {
+	return structuredContentAnswerParts(t, func(w http.ResponseWriter, id json.RawMessage) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":`+string(id)+`,"result":{"content":`+contentJSON+`,"structuredContent":`+structuredJSON+`}}`)
-	})
+	}, maxResultBytes)
+}
+
+// structuredContentAnswerParts runs one MCP tool call over streamable_http whose
+// tools/call answer the given function writes, and returns the parts of the tool result.
+func structuredContentAnswerParts(t *testing.T, answer func(http.ResponseWriter, json.RawMessage), maxResultBytes int) []outputPart {
+	t.Helper()
+	server, toolName := bodyLimitTestTool(t, "unused")
+	httpServer := bodyLimitTestServer(t, server, answer)
 	reference := bodyLimitTestServerReference(t, "structured", httpServer.URL, maxResultBytes)
 	manager := NewManager(nil)
 	t.Cleanup(func() { _ = manager.Close() })

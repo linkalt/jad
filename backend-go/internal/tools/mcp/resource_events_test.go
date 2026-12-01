@@ -340,28 +340,10 @@ func TestConcurrentSubscribesToOneResourceKeepTheSubscription(t *testing.T) {
 	t.Fatalf("no update of docs://plan after the concurrent subscribes: %+v", waitForEvents(t, manager, 2))
 }
 
-// A server without subscriptions offers no watch tools, and a subscribe request is refused;
-// so does a streamable_http server that offers them, whose notifications could not arrive.
+// A server without subscriptions offers no watch tools, and a subscribe request is refused.
+// (A streamable_http server that offers them gets them: see
+// TestStreamableHTTPResourceSubscriptionsDeliverUpdates.)
 func TestResourceSubscriptionsNeedAServerThatOffersThem(t *testing.T) {
-	_, url := watchServer(t, true)
-	reference := bodyLimitTestServerReference(t, "docs", url, 65_536)
-	reference.Resources = true
-	manager := NewManager(nil)
-	defer manager.Close()
-	loaded, err := manager.LoadTools(context.Background(), []sessionfs.MCPServerReference{reference}, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range loaded {
-		if strings.Contains(tool.Definition.ID, "subscribe") {
-			t.Fatalf("a streamable_http server got %s", tool.Definition.ID)
-		}
-	}
-	err = manager.SubscribeUserResource(context.Background(), []sessionfs.MCPServerReference{reference}, t.TempDir(), "docs", "docs://plan", true)
-	var httpErr *UserPromptError
-	if !asUserPromptError(err, &httpErr) || !strings.Contains(httpErr.Message, "stdio servers only") {
-		t.Fatalf("streamable_http subscribe: %v", err)
-	}
 	testUnsubscribableServer(t)
 }
 

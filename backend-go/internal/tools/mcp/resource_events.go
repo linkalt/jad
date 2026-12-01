@@ -266,9 +266,6 @@ func subscribe(ctx context.Context, m *Manager, current *connection, uri string,
 	if capabilities == nil || capabilities.Resources == nil || !capabilities.Resources.Subscribe {
 		return fmt.Errorf("the server does not offer resource subscriptions")
 	}
-	if !current.receivesNotifications() {
-		return fmt.Errorf("resource subscriptions work with stdio servers only for now: a streamable_http connection does not open the stream the server's notifications travel on")
-	}
 	// The check and the record are made inside the request, under the connection's call
 	// lock, so two concurrent subscribes to one URI cannot both send: the second sees the
 	// first's subscription. Under the listen protocol the SDK makes a second Subscribe a
@@ -292,12 +289,4 @@ func subscribe(ctx context.Context, m *Manager, current *connection, uri string,
 		return fmt.Errorf("resource %s: %s", uri, userRequestError(err, current))
 	}
 	return nil
-}
-
-// receivesNotifications reports whether the server's own messages reach the client. A stdio
-// connection carries them on its one stream. A streamable_http one does not: the SDK opens
-// the stream they travel on (the standalone GET) from a hook of its own connection type,
-// which the structured-content wrapper around the connection hides.
-func (c *connection) receivesNotifications() bool {
-	return c.stdioCommand != nil
 }

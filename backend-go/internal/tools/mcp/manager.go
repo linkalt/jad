@@ -541,6 +541,7 @@ func (m *Manager) getConnection(ctx context.Context, server sessionfs.MCPServerR
 	// launchFiles are the wrapper's files for the server, closed here once Connect started
 	// it (the server has its own copies) or failed to.
 	var launchFiles []*os.File
+	structuredCapture := newStructuredContentCapture()
 	if config.transport.stdio != nil {
 		stdio := config.transport.stdio
 		command, err := commandWithEnvironmentPath(stdio.command, stdio.env)
@@ -568,6 +569,7 @@ func (m *Manager) getConnection(ctx context.Context, server sessionfs.MCPServerR
 		stdioCommand = cmd
 		stdioKiller = &stdioKill{command: cmd}
 		transport = stdioKiller.transport(&mcpSDK.CommandTransport{Command: cmd, TerminateDuration: stdioTerminateDuration(config.shutdownGrace)})
+		transport = &structuredContentTransport{inner: transport, capture: structuredCapture}
 	} else {
 		httpConfig := config.transport.http
 		var handler auth.OAuthHandler
@@ -575,10 +577,15 @@ func (m *Manager) getConnection(ctx context.Context, server sessionfs.MCPServerR
 		if err != nil {
 			return nil, err
 		}
+		httpClient := newHeaderHTTPClient(httpConfig.endpoint, httpConfig.headers, config.maxResultBytes)
+		// The capture is made on the HTTP requests, and the SDK's transport is not wrapped:
+		// its connection's sessionUpdated hook opens the standalone GET stream that carries
+		// the server's notifications, and a wrapper around the connection would hide it.
+		httpClient.Transport = &structuredContentRoundTripper{base: httpClient.Transport, capture: structuredCapture, maxEventBytes: config.maxResultBytes}
 		transport = &mcpSDK.StreamableClientTransport{
 			Endpoint:     httpConfig.endpoint,
 			OAuthHandler: handler,
-			HTTPClient:   newHeaderHTTPClient(httpConfig.endpoint, httpConfig.headers, config.maxResultBytes),
+			HTTPClient:   httpClient,
 			// The SDK copies this verbatim (it does not resolve 0 to a default) and
 			// treats a non-positive value as no cap, so a missing value would leave
 			// one streamable_http event unbounded. A result has to fit
@@ -587,8 +594,6 @@ func (m *Manager) getConnection(ctx context.Context, server sessionfs.MCPServerR
 		}
 	}
 
-	structuredCapture := newStructuredContentCapture()
-	transport = &structuredContentTransport{inner: transport, capture: structuredCapture}
 	state := &clientState{}
 	options := m.clientOptions(server.ID, config.resourceEventsMax)
 	m.featureClientOptions(options, server.ID, config.features, state, config.resourceEventsMax)

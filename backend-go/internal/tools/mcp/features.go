@@ -87,7 +87,7 @@ func (m *Manager) featureTools(server sessionfs.MCPServerReference, current *con
 		if err := add(readResourceName, readResourceSchema, fmt.Sprintf("Read one resource of the MCP server %s by its URI.", server.ID), readResource); err != nil {
 			return nil, err
 		}
-		if capabilities.Resources.Subscribe && current.receivesNotifications() {
+		if capabilities.Resources.Subscribe {
 			// Watching changes nothing the person sees: the server only reports changes.
 			watch := func(on bool) func(context.Context, *connection, map[string]any) (json.RawMessage, error) {
 				return func(ctx context.Context, current *connection, arguments map[string]any) (json.RawMessage, error) {

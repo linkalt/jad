@@ -152,6 +152,9 @@ func jsonRPCIDKey(id jsonrpc.ID) (string, bool) {
 	return string(encoded), err == nil
 }
 
+// structuredContentTransport captures structured content on a stdio connection, around the
+// SDK connection. A streamable_http connection captures it on its HTTP requests instead
+// (structuredContentRoundTripper), so the SDK's own connection there stays unwrapped.
 type structuredContentTransport struct {
 	inner   mcpSDK.Transport
 	capture *structuredContentCapture
