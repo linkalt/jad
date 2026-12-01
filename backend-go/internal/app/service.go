@@ -69,6 +69,7 @@ func newServiceWithBudget(config Config, budget *tools.LeafBudget) (*Service, er
 	resolver.SetProfileRuns(api.ProfileRuns())
 	resolver.SetRunActive(api.RunActive)
 	resolver.SetRunStatus(api.RunStatus)
+	resolver.SetRunState(api.RunState)
 	resolver.SetHasActiveRuns(api.HasActiveRuns)
 	service := &Service{Handler: api, api: api, resolver: resolver}
 	remote, err := newRemoteRuntime(config, resolver)

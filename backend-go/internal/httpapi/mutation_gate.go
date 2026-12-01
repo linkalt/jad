@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"time"
+
 	"jad/backend-go/internal/sessiongate"
 )
 
@@ -19,6 +21,24 @@ func newSessionGate(resolver SessionResolver) *sessiongate.Gate {
 func (h *Handler) runIsActive(key string) bool {
 	run := h.runs.current(key)
 	return run != nil && run.state() == "running"
+}
+
+// RunState is the status of the newest run of a session profile that the registry still holds,
+// with when it started and, once it ended, when it ended (UTC). The zero value means no run is
+// held, as RunStatus's empty string does. Status, StartedAt and FinishedAt are read together.
+type RunState struct {
+	Status     string
+	StartedAt  time.Time
+	FinishedAt time.Time
+}
+
+// RunState is RunStatus with the run's times. It picks the same run as RunStatus.
+func (h *Handler) RunState(reference, profile string) RunState {
+	run := h.runs.current(h.runKey(ResolvedSession{Reference: reference, Profile: profile}))
+	if run == nil {
+		return RunState{}
+	}
+	return run.snapshot()
 }
 
 // RunActive reports whether a run of the session profile is still running. The resolver

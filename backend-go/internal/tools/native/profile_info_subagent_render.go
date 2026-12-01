@@ -10,8 +10,8 @@ import (
 // renderSubagentInspection is the agent-facing result of one sub-agent inspection: the labeled
 // body of twelve facts for a run the caller may see in full (Detail set), otherwise the
 // non-success profile_detail_unavailable result that carries only the run's identity and the
-// current input tokens. maxBytes bounds the final body; a result over it is the quiet too_large
-// refusal, never a cut.
+// current input tokens. maxBytes bounds the final body; a result over it is cut
+// (profileInfoBounded).
 func renderSubagentInspection(inspection SubagentInspection, maxBytes int64) tools.Result {
 	var body strings.Builder
 	detail := inspection.Detail

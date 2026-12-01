@@ -164,6 +164,8 @@ type Resolver struct {
 	hasActiveRunsFn atomic.Pointer[func() bool]
 	// runStatus reports the status of the newest run of a session profile; set by SetRunStatus.
 	runStatus atomic.Pointer[func(reference, profile string) string]
+	// runState reports the same run's status with its times; set by SetRunState.
+	runState atomic.Pointer[func(reference, profile string) httpapi.RunState]
 	// gate is the mutation gate and session locks, shared with the HTTP handler.
 	gate *sessiongate.Gate
 

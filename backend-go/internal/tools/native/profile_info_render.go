@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -20,7 +21,7 @@ const (
 // renderProfileInspection is the agent-facing result of one inspection: the full labeled body for
 // the caller's own profile (Detail set), otherwise the non-success profile_detail_unavailable
 // result that carries only the identity and the current input tokens. maxBytes bounds the final
-// body; a result over it is the quiet too_large refusal, never a cut.
+// body; a result over it is cut (profileInfoBounded).
 func renderProfileInspection(inspection ProfileInspection, maxBytes int64) tools.Result {
 	var body strings.Builder
 	if detail := inspection.Detail; detail != nil {
@@ -31,7 +32,7 @@ func renderProfileInspection(inspection ProfileInspection, maxBytes int64) tools
 		profileInfoLine(&body, "profile", profileInfoQuote(inspection.Profile))
 		profileInfoLine(&body, "session", profileInfoQuote(inspection.Session))
 		profileInfoLine(&body, "workspace", profileInfoQuote(inspection.Workspace))
-		profileInfoLine(&body, "status", profileInfoStatus(inspection.Status))
+		writeProfileStatus(&body, inspection)
 		profileInfoLine(&body, "cwd", profileInfoOptionalQuote(detail.CWD))
 		profileInfoLine(&body, "state dir", profileInfoOptionalQuote(detail.StateDir))
 		profileInfoLine(&body, "messages.jsonl", profileInfoOptionalQuote(detail.Messages))
@@ -54,13 +55,25 @@ func renderProfileInspection(inspection ProfileInspection, maxBytes int64) tools
 	profileInfoLine(&body, "profile", profileInfoQuote(inspection.Profile))
 	profileInfoLine(&body, "session", profileInfoQuote(inspection.Session))
 	profileInfoLine(&body, "workspace", profileInfoQuote(inspection.Workspace))
-	profileInfoLine(&body, "status", profileInfoStatus(inspection.Status))
+	writeProfileStatus(&body, inspection)
 	tokens := "null"
 	if inspection.ContextTokens != nil {
 		tokens = strconv.FormatInt(*inspection.ContextTokens, 10)
 	}
 	profileInfoLine(&body, "current input tokens", tokens)
 	return profileInfoBounded(profileDetailUnavailable("full detail is only for your own profile", body.String()), maxBytes)
+}
+
+// writeProfileStatus writes the status line and, when the inspection knows them, the times of
+// the run it describes.
+func writeProfileStatus(body *strings.Builder, inspection ProfileInspection) {
+	profileInfoLine(body, "status", profileInfoStatus(inspection.Status))
+	if inspection.StatusStartedAt != "" {
+		profileInfoLine(body, "status started at", profileInfoQuote(inspection.StatusStartedAt))
+	}
+	if inspection.StatusFinishedAt != "" {
+		profileInfoLine(body, "status finished at", profileInfoQuote(inspection.StatusFinishedAt))
+	}
 }
 
 // renderRemoteProfileDetailUnavailable is the same non-success result for a profile on another
@@ -81,16 +94,32 @@ func profileDetailUnavailable(reason, body string) tools.Result {
 	return res
 }
 
-// profileInfoBounded is res, or the too_large refusal when its body's UTF-8 bytes (text, quoting
-// and fence included) exceed maxBytes. The refusal holds sizes only.
+// profileInfoCutMarker ends a body that was cut to response_max_bytes. A budget too small for it
+// gets the cut text alone: cut: true says the body is not whole.
+const profileInfoCutMarker = "\n[cut: over response_max_bytes]"
+
+// profileInfoBounded is res, or res with its body cut when the body's UTF-8 bytes (text, quoting
+// and fence included) exceed maxBytes. The cut keeps whole characters, ends with the cut marker and
+// is never longer than maxBytes; the result keeps its meta, error code and message, and its head
+// gains cut: true, the original bytes and max_bytes.
 func profileInfoBounded(res tools.Result, maxBytes int64) tools.Result {
-	if int64(len(res.Body)) <= maxBytes {
+	size := len(res.Body)
+	maxBytes = max(maxBytes, 0)
+	if int64(size) <= maxBytes {
 		return res
 	}
-	size := len(res.Body)
-	refusal := profileInfoQuietFailure(tools.StatusInvalidInput, "too_large")
-	refusal.Head = []tools.Information{{Key: "bytes", Value: size}, {Key: "max_bytes", Value: maxBytes}}
-	return refusal
+	marker := profileInfoCutMarker
+	if int64(len(marker)) > maxBytes {
+		marker = ""
+	}
+	keep := int(maxBytes) - len(marker)
+	// keep < size: back off to the start of a character so no code point is split.
+	for keep > 0 && !utf8.RuneStart(res.Body[keep]) {
+		keep--
+	}
+	res.Body = res.Body[:keep] + marker
+	res.Head = append(slices.Clone(res.Head), tools.Information{Key: "cut", Value: true}, tools.Information{Key: "bytes", Value: size}, tools.Information{Key: "max_bytes", Value: maxBytes})
+	return res
 }
 
 func profileInfoQuietFailure(status tools.Status, code string) tools.Result {

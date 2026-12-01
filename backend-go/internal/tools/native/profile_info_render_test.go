@@ -156,21 +156,16 @@ func TestRenderProfileInfoByteBoundary(t *testing.T) {
 		},
 	}
 	for name, render := range cases {
-		size := int64(len(render(1 << 20).Body))
-		if res := render(size); res.Error == "too_large" || res.Body == "" {
-			t.Fatalf("%s at exact size refused: %+v", name, res)
+		full := render(1 << 20)
+		size := int64(len(full.Body))
+		if res := render(size); res.Error == "too_large" || res.Body != full.Body || tools.HasHeadKey(res.Head, "cut") {
+			t.Fatalf("%s at exact size cut: %+v", name, res)
 		}
 		res := render(size - 1)
-		if res.Error != "too_large" || res.Body != "" || res.Msg != "" || res.Meta.OK || res.Meta.Status != tools.StatusInvalidInput {
-			t.Fatalf("%s one byte less: %+v", name, res)
+		if res.Error == "too_large" || res.Body == "" || res.Body == full.Body {
+			t.Fatalf("%s one byte less is not a cut body: %+v", name, res)
 		}
-		if len(res.Head) != 2 || res.Head[0].Value != int(size) || res.Head[1].Value != size-1 {
-			t.Fatalf("%s head = %+v", name, res.Head)
-		}
-		text, err := tools.Render(res)
-		if err != nil || strings.Contains(text, "日本") || strings.Contains(text, "profile:") {
-			t.Fatalf("%s refusal leaks: %q (%v)", name, text, err)
-		}
+		requireProfileInfoCut(t, name, full, res, size-1)
 	}
 }
 
@@ -221,9 +216,7 @@ func TestRenderProfileInfoCapUsesTheExpandedConfig(t *testing.T) {
 	if !strings.Contains(renderProfileInspection(in, size).Body, `\u0085\u2028\u2029`) {
 		t.Fatalf("exact size refused")
 	}
-	if res := renderProfileInspection(in, size-1); res.Error != "too_large" || res.Body != "" || res.Head[0].Value != int(size) {
-		t.Fatalf("one byte less: %+v", res)
-	}
+	requireProfileInfoCut(t, "expanded config", renderProfileInspection(in, 1<<20), renderProfileInspection(in, size-1), size-1)
 }
 
 // Every one of the seven run states renders as its quoted string, in the own and restricted

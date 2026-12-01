@@ -439,3 +439,22 @@ func TestCheckBoundRemoteListenerRefusesANonLoopbackAddressWithoutTheOptIn(t *te
 		t.Error("a TCP address with no IP must be refused")
 	}
 }
+
+// server.run_state_retention_ms reaches the HTTP config: the registry keeps a finished run, and so
+// a profile's status and times, that long; 30 s without the key.
+func TestLoadConfigPassesTheRunStateRetentionToTheHTTPConfig(t *testing.T) {
+	for setting, want := range map[string]time.Duration{
+		`{"session_roots":[{"id":"work","path":"sessions"}]}`:                                           30 * time.Second,
+		`{"session_roots":[{"id":"work","path":"sessions"}],"server":{"run_state_retention_ms":45000}}`: 45 * time.Second,
+	} {
+		cwd := t.TempDir()
+		global := writeWorkspaceSetting(t, cwd, setting)
+		config, err := LoadConfig(sessionfs.LoadOptions{WorkingDir: cwd, GlobalDir: global, Environment: map[string]string{"JAD_API_TOKEN": integrationAPIToken}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if config.HTTP.RunStateRetention != want || config.HTTP.AllowZeroRunStateRetention {
+			t.Errorf("%s: HTTP retention = %v (allow zero %v), want %v", setting, config.HTTP.RunStateRetention, config.HTTP.AllowZeroRunStateRetention, want)
+		}
+	}
+}

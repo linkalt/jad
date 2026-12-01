@@ -14,7 +14,7 @@ const (
 // The keys of the profile tools under tools.extension. profile_action and profile_list have
 // none: an empty section turns them on. Who may be reached is the target's access, not a tool key.
 var (
-	extensionProfileInfoKeys = []string{"response_max_bytes"}
+	extensionProfileInfoKeys = []string{"response_max_bytes", "allow_cross_profile_detail"}
 	// extensionProfileInfoRetiredKeys are the keys profile_info lost: the listings are gone and a
 	// sub-agent never uses the tool. A file that still sets one is refused by name (removedReachKeys,
 	// the own-toolset rule); none is ever read or ignored.
@@ -24,14 +24,19 @@ var (
 )
 
 // ExtensionProfileInfoSettings holds the settings of extension.profile_info, the read-only
-// inspection of one profile. Its one key is the response size limit.
+// inspection of one profile. Its keys are the response size limit and the cross-profile detail switch.
 // A nil pointer in SessionConfig means the tool is not configured.
 type ExtensionProfileInfoSettings struct {
 	// Policy is the read path rules (session_files.paths): a listed transcript they deny is
 	// left out.
 	Policy NativePathPolicy
-	// ResponseMaxBytes is the largest result: a larger one is refused with too_large and never cut.
+	// ResponseMaxBytes is the largest result: a larger one is cut to it, with a marker and cut: true.
 	ResponseMaxBytes int64
+	// AllowCrossProfileDetail gives the full detail of another reachable profile or sub-agent run
+	// (default false: only the caller's own, and a run it started, are shown in full). The target's
+	// access, the caller's transcript rules and HidePaths still apply. It is config-only: an own
+	// toolset may not set it.
+	AllowCrossProfileDetail bool
 	// Remotes: see NativeTranscriptSettings. The summary of a remote profile is read through
 	// the remote API.
 	Remotes []string `json:"-"`
@@ -124,6 +129,9 @@ func normalizeExtensionProfileInfoSettings(setting map[string]json.RawMessage, s
 	}
 	settings := &ExtensionProfileInfoSettings{Policy: readPolicy}
 	if settings.ResponseMaxBytes, err = configuredInteger(fields, "response_max_bytes", defaultExtensionProfileInfoResponseBytes, minExtensionProfileInfoResponseBytes, maxExtensionProfileInfoResponseBytes, settingPath, section); err != nil {
+		return nil, err
+	}
+	if err := configuredBooleans(fields, settingPath, section, configuredBoolean{"allow_cross_profile_detail", &settings.AllowCrossProfileDetail}); err != nil {
 		return nil, err
 	}
 	return settings, nil

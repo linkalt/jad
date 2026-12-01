@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRunStateCapsDefaultAndTakeBounds(t *testing.T) {
@@ -97,4 +98,34 @@ func schemaServerDefaults(t *testing.T) map[string]any {
 		defaults[name] = property.Default
 	}
 	return defaults
+}
+
+// server.run_state_retention_ms is how long a finished run, and so a profile's status and its
+// times in profile_info, stays held: 30 s by default and when null, any value up to a day, an
+// explicit 0 is kept as "no retention" (AllowZeroRunStateRetention), and a value out of range or
+// not an integer is refused.
+func TestRunStateRetentionDefaultsAndTakesBounds(t *testing.T) {
+	if defaults := Defaults(); defaults.RunStateRetention != 30*time.Second || defaults.AllowZeroRunStateRetention {
+		t.Fatalf("defaults = %v, allow zero %v; want 30s and false", defaults.RunStateRetention, defaults.AllowZeroRunStateRetention)
+	}
+	for _, server := range []string{`{}`, `{"run_state_retention_ms":null}`} {
+		if got := loadServerSetting(t, server); got.RunStateRetention != 30*time.Second || got.AllowZeroRunStateRetention {
+			t.Fatalf("%s = %v, allow zero %v; want the default", server, got.RunStateRetention, got.AllowZeroRunStateRetention)
+		}
+	}
+	for ms, want := range map[int]time.Duration{1: time.Millisecond, 90000: 90 * time.Second, 86400000: 24 * time.Hour} {
+		if got := loadServerSetting(t, `{"run_state_retention_ms":`+strconv.Itoa(ms)+`}`); got.RunStateRetention != want || got.AllowZeroRunStateRetention {
+			t.Fatalf("run_state_retention_ms %d loaded as %v (allow zero %v)", ms, got.RunStateRetention, got.AllowZeroRunStateRetention)
+		}
+	}
+	if got := loadServerSetting(t, `{"run_state_retention_ms":0}`); got.RunStateRetention != 0 || !got.AllowZeroRunStateRetention {
+		t.Fatalf("an explicit 0 loaded as %v (allow zero %v)", got.RunStateRetention, got.AllowZeroRunStateRetention)
+	}
+	for _, value := range []string{"-1", "86400001", "1.5", `"30"`} {
+		cwd := t.TempDir()
+		writeServerSetting(t, cwd, `{"run_state_retention_ms":`+value+`}`)
+		if _, err := loadServerSection(cwd); err == nil || !strings.Contains(err.Error(), "server.run_state_retention_ms") {
+			t.Errorf("run_state_retention_ms=%s: error = %v", value, err)
+		}
+	}
 }

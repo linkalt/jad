@@ -19,7 +19,7 @@ const profileInfoDescription = "Inspect a profile or sub-agent run: yours in ful
 	"profile: omit for yours; <category>/<name>, <session>/<category>/<name>, <workspace>/<session>/<category>/<name>, local:<workspace>/<session>/<category>/<name> or remote:<binding>/<session>/<category>/<name>.\n" +
 	"subagent: run id (sub_...) on it. Omit: you in a sub-agent run, else none.\n" +
 	"Yours: status, cwd, paths, usage, revisions, config. Run: status, cwd, id, paths, usage, agent config. Others: status + summary (profile_detail_unavailable).\n" +
-	"Over {{response_max_bytes}} bytes: too_large, never cut."
+	"Over {{response_max_bytes}} bytes: cut, with cut: true."
 
 // profileInfoInputSchema is the input of extension.profile_info: an optional profile address and
 // an optional sub-agent run id.
@@ -173,9 +173,10 @@ func (t *profileInfoTool) local(ctx context.Context, execution tools.ExecutionCo
 	}
 	policy := t.settings.Policy
 	inspection, err := t.inspector.InspectProfile(ctx, ProfileInspectionRequest{
-		Execution: execution,
-		Address:   address,
-		HidePaths: t.settings.HidePaths,
+		Execution:               execution,
+		Address:                 address,
+		HidePaths:               t.settings.HidePaths,
+		AllowCrossProfileDetail: t.settings.AllowCrossProfileDetail,
 		TranscriptDenied: func(path string) bool {
 			return logicalTranscriptDenied(policy, path, execution)
 		},
@@ -196,10 +197,11 @@ func (t *profileInfoTool) localSubagent(ctx context.Context, execution tools.Exe
 	}
 	policy := t.settings.Policy
 	inspection, err := t.inspector.InspectSubagent(ctx, SubagentInspectionRequest{
-		Execution: execution,
-		Profile:   address,
-		Subagent:  subagent,
-		HidePaths: t.settings.HidePaths,
+		Execution:               execution,
+		Profile:                 address,
+		Subagent:                subagent,
+		HidePaths:               t.settings.HidePaths,
+		AllowCrossProfileDetail: t.settings.AllowCrossProfileDetail,
 		TranscriptDenied: func(path string) bool {
 			return logicalTranscriptDenied(policy, path, execution)
 		},

@@ -30,33 +30,37 @@ type ProfileCallerChecker interface {
 // call. Address is the trimmed local profile address; empty names the caller's own profile.
 // TranscriptDenied is the caller's read path rules, bound to its execution: it judges the loaded
 // transcript path of the target before any usage or detail is read, and an inspection without it
-// fails. HidePaths refuses the caller's own detail, which carries host paths.
+// fails. HidePaths refuses every detail, which carries host paths. AllowCrossProfileDetail
+// (tools.extension.profile_info.allow_cross_profile_detail) gives the detail of another reachable
+// profile as well as the caller's own; the target's access and TranscriptDenied still apply first.
 type ProfileInspectionRequest struct {
-	Execution        tools.ExecutionContext
-	Address          string
-	HidePaths        bool
-	TranscriptDenied func(path string) bool
+	Execution               tools.ExecutionContext
+	Address                 string
+	HidePaths               bool
+	AllowCrossProfileDetail bool
+	TranscriptDenied        func(path string) bool
 }
 
 // SubagentInspectionRequest is one sub-agent inspection. Execution is the calling run's, the
 // authority of the call. Profile is the trimmed local profile address whose sub-agent storage is
 // read; empty names the caller's own profile, or, for a sub-agent calling for itself, the profile
 // its run lives on. Subagent is the trimmed run id; empty for a sub-agent caller names itself.
-// TranscriptDenied and HidePaths are those of ProfileInspectionRequest.
+// TranscriptDenied, HidePaths and AllowCrossProfileDetail are those of ProfileInspectionRequest.
 type SubagentInspectionRequest struct {
-	Execution        tools.ExecutionContext
-	Profile          string
-	Subagent         string
-	HidePaths        bool
-	TranscriptDenied func(path string) bool
+	Execution               tools.ExecutionContext
+	Profile                 string
+	Subagent                string
+	HidePaths               bool
+	AllowCrossProfileDetail bool
+	TranscriptDenied        func(path string) bool
 }
 
 // SubagentInspection is an inspected sub-agent run: the target profile's workspace ID and bare
 // session ID, the sub-agent's own name as its run file records it (the name of its configuration
 // folder, e.g. "web"; empty when unknown) and the run's id. Detail is set for a run the caller may see
-// in full (its own, one of its own profile, one it started). Another profile's run is
-// restricted to ContextTokens, the input tokens of its last completed response (nil when none
-// is known).
+// in full (its own, one of its own profile, one it started, or any reachable one when the request
+// allowed cross-profile detail). Another profile's run is otherwise restricted to ContextTokens,
+// the input tokens of its last completed response (nil when none is known).
 type SubagentInspection struct {
 	Workspace string
 	Session   string
@@ -92,17 +96,23 @@ type SubagentDetail struct {
 }
 
 // ProfileInspection is an inspected profile: its workspace ID, bare session ID and
-// <category>/<name>. Detail is set for the caller's own profile only. Another profile is
-// restricted to the summary its access already admits: ContextTokens, the input tokens of its last
-// completed response (nil when none is known); nothing of its paths, usage totals or file.
+// <category>/<name>. Detail is set for the caller's own profile, and for another profile only when
+// the request allowed cross-profile detail. Another profile is otherwise restricted to the summary
+// its access already admits: ContextTokens, the input tokens of its last completed response (nil
+// when none is known); nothing of its paths, usage totals or file.
 type ProfileInspection struct {
 	Workspace string
 	Session   string
 	Profile   string
 	// Status is the profile's run state: one of the seven run states, empty when no run is tracked.
-	Status        string
-	Detail        *ProfileDetail
-	ContextTokens *int64
+	Status string
+	// StatusStartedAt and StatusFinishedAt are when the run Status describes started and ended
+	// (UTC, millisecond RFC 3339); each is empty when unknown, and StatusFinishedAt while the run
+	// goes. A queued or untracked profile has neither.
+	StatusStartedAt  string
+	StatusFinishedAt string
+	Detail           *ProfileDetail
+	ContextTokens    *int64
 }
 
 // ProfileDetail is what the caller's own profile shows of itself. The paths are the loaded ones,

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -301,11 +302,17 @@ func TestProfileInfoRendersTheInspection(t *testing.T) {
 	settings.ResponseMaxBytes = int64(len(want)) - 1
 	tool = newProfileInfoTestTool(t, settings, &fakeProfileInspector{inspection: own})
 	v2, meta = profileV2(t, tool, `{}`, tools.ExecutionContext{})
-	head := requireProfileError(t, "too_large", v2, meta, "too_large")
-	if head["bytes"] != float64(len(want)) {
-		t.Fatalf("too_large head = %v", head)
+	if !meta.OK || meta.Status != tools.StatusOK {
+		t.Fatalf("cut result is not ok: %+v\n%s", meta, v2)
 	}
-	requireNoText(t, "too_large", v2, "/state", "Codes")
+	for _, part := range []string{`"cut":true`, `"bytes":` + strconv.Itoa(len(want)), `"max_bytes":` + strconv.Itoa(len(want)-1), "profile: \"dev/coder\"\n", profileInfoCutMarker} {
+		if !strings.Contains(v2, part) {
+			t.Fatalf("cut result lacks %q:\n%s", part, v2)
+		}
+	}
+	if strings.Contains(v2, "too_large") {
+		t.Fatalf("cut result is a refusal:\n%s", v2)
+	}
 }
 
 // The transcript guard is the caller's read path rules bound to its execution: it denies a

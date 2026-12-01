@@ -596,6 +596,9 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 	// (profile_info, profile_action) with their definitions.
 	_, withProfileTools := agentSetting["__profile_tools"]
 	delete(agentSetting, "__profile_tools")
+	// __profile_info is the tools.extension.profile_info section of the session's toolset.
+	profileInfoSection, _ := agentSetting["__profile_info"].(map[string]any)
+	delete(agentSetting, "__profile_info")
 	if withProfileTools {
 		for _, name := range sessionfs.SplitToolNames("profile") {
 			definitions = append(definitions, filepath.Join(filepath.Dir(sampleTool("skill.json")), "..", "extension", name+".json"))
@@ -743,6 +746,9 @@ func buildSubagentFixtureWithMCP(t *testing.T, agentSetting map[string]any, spli
 		}
 		for _, name := range sessionfs.SplitToolNames("profile") {
 			spec.Extension[name] = map[string]any{}
+		}
+		if profileInfoSection != nil {
+			spec.Extension["profile_info"] = profileInfoSection
 		}
 	}
 	if withExec {

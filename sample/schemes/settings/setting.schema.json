@@ -2099,14 +2099,19 @@
             },
             "profile_info": {
               "type": "object",
-              "description": "Go backend only. Read-only inspection of one profile: your own in full (paths, usage, config revision, file revisions and your profile file), another profile as a summary with its input tokens only. It never writes. It can be lazy: declare profile_info in a payload toolset that tools.native.load_tool.toolset names and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. A result larger than response_max_bytes is refused with too_large and never cut. The target's access limits what the tool reaches outside the caller. A sub-agent may not use the tool. max_entries, scan_max_entries and allow_children were removed with the listings and are refused by name: delete them. Off unless this key is present. Needs extension.profile_info in tool_definition_paths (sample/tools/extension/profile_info.json).",
+              "description": "Go backend only. Read-only inspection of one profile: your own in full (paths, usage, config revision, file revisions and your profile file), another profile as a summary with its input tokens only. It never writes. It can be lazy: declare profile_info in a payload toolset that tools.native.load_tool.toolset names and the model sees one summary line and loads the tool through load_tool, so it costs no schema bytes until used. A result larger than response_max_bytes is cut at a character boundary, ends with a cut marker and carries cut: true, bytes and max_bytes. The target's access limits what the tool reaches outside the caller; allow_cross_profile_detail (off by default, set in settings only, never by a profile's own toolset) gives the full detail of another reachable profile or sub-agent run as well, still refused where the caller's read rules deny the transcript or paths are hidden. A sub-agent may not use the tool. max_entries, scan_max_entries and allow_children were removed with the listings and are refused by name: delete them. Off unless this key is present. Needs extension.profile_info in tool_definition_paths (sample/tools/extension/profile_info.json).",
               "properties": {
                 "response_max_bytes": {
                   "type": "integer",
                   "minimum": 1024,
                   "maximum": 4194304,
                   "default": 16384,
-                  "description": "Largest result in bytes; a larger one is refused with too_large and never cut."
+                  "description": "Largest result in bytes; a larger one is cut at a character boundary, ends with a marker and carries cut: true."
+                },
+                "allow_cross_profile_detail": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "true gives the caller the full detail (paths, usage, config) of another reachable local profile or sub-agent run, not only its own. The target's access, the caller's transcript read rules and hidden paths still refuse. Not settable from a profile's own toolset."
                 }
               },
               "additionalProperties": false

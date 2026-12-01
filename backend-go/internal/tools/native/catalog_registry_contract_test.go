@@ -124,8 +124,8 @@ func TestCatalogContractOwnerOrderAndHashesViaBuildCatalog(t *testing.T) {
 		t.Fatalf("owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "b47d657359bf6ce96b3cb6ce94dce6a09df72e2ba673136fa812e5a99d421391"
-		wantRouteHash    = "2fd9aa583cdc44cea9a14e0f1383a5f23a0785b759cd77b683d848df846ec4dd"
+		wantResponseHash = "92d4520eaeb4e36f2ffb3fe7774a98bc94e407b3899466440b0db883068a9424"
+		wantRouteHash    = "98dda99933fca496ba6927cf484cb950ff7701a564b03c35a740a6837a6ed3dd"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -151,8 +151,8 @@ func TestCatalogContractAll18OwnerOrderAndHashesWithMessenger(t *testing.T) {
 		t.Fatalf("all-18 owner tool order = %v, want %v", names, wantNames)
 	}
 	const (
-		wantResponseHash = "320a201f9b84c9e5824825999011ed14ae48c00aff5d64bef86dca60a2e73e15"
-		wantRouteHash    = "b76539d930a2747820fb9e2c2c939173532d667af8a553f6df54f869ae9f141e"
+		wantResponseHash = "b58019a874df12bcf8e53a836bb2cc3824deb557f92658a2658f5e7f2ef4e50a"
+		wantRouteHash    = "0ae6f577a174a23a0f3fb4cc0036b475d0665c0e21c959e5d8cc70db28353d81"
 	)
 	if responseHash != wantResponseHash {
 		t.Errorf("ResponseTools sha256 = %s, want %s", responseHash, wantResponseHash)
@@ -194,7 +194,7 @@ func TestCatalogContractSubstitutesEffectiveSettingsAndHasNoLeakedTokensOrConfig
 		"load_tool":       {"name describes up to 7 tools it matches", "items runs up to 7 of them in one call", "Describe up to 7 tools whose name", "Up to 7 lazy tool calls"},
 		"turn_summary":    {"Defaults to 2 turns (max 9).", "(default 2, max 9)."},
 		"web_search":      {"(at most 9)."},
-		"profile_info":    {"Over 4096 bytes: too_large"},
+		"profile_info":    {"Over 4096 bytes: cut, with cut: true."},
 		"request_draft":   {"after 1234 ms."},
 		"exec":            {"(default lang python, timeout 5000 ms).", "Defaults to python.", "(timeout 5000 ms). If still running"},
 		"subagent":        {"(at most 61000 ms); 0 returns"},

@@ -129,6 +129,7 @@ var ownToolsetTools = map[string]map[string]ownKeyRule{
 		"decide_systemone": ownToolRule([]string{"long_context", "timeout_ms", "max_questions", "max_input_bytes", "max_response_bytes"},
 			refuseKeys(refusedToolEndpoint, "base_url", "path", "api_key_env", "model")),
 		"profile_info": ownToolRule([]string{"response_max_bytes"},
+			refuseKeys(refusedToolReach, "allow_cross_profile_detail"),
 			refuseKeys(refusedProfileInfoRetired, extensionProfileInfoRetiredKeys...)),
 		"profile_action":     ownToolRule(nil),
 		"profile_list":       ownToolRule(nil),

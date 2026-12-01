@@ -23,9 +23,11 @@ const subagentMessagesName = "messages.jsonl"
 // profile inspection does, access included, before any run is looked up. The run is found in the
 // profile's live manager, else in its manifest folder. Its full detail goes to the run itself, to
 // any run of the caller's own profile and to a run the caller started; a run of another admitted
-// profile that the caller did not start is only its identity and current input tokens. The run's
-// transcript is judged by the caller's read rules before its usage is read, read-only and without
-// a usage cache. Every failure is a class or the target's access refusal, never a path.
+// profile that the caller did not start is only its identity and current input tokens, unless the
+// tool's allow_cross_profile_detail grants every reachable run's detail (the transcript rules
+// and hide-paths still refuse it). The run's transcript is judged by the caller's read rules
+// before its usage is read, read-only and without a usage cache. Every failure is a class or the
+// target's access refusal, never a path.
 func (m profileMessenger) InspectSubagent(_ context.Context, request native.SubagentInspectionRequest) (native.SubagentInspection, error) {
 	if request.TranscriptDenied == nil {
 		return native.SubagentInspection{}, inspectionFailure(native.ProfileInspectionUnavailable, "")
@@ -55,7 +57,7 @@ func (m profileMessenger) InspectSubagent(_ context.Context, request native.Suba
 	if !found {
 		return native.SubagentInspection{}, inspectionFailure(native.ProfileInspectionUnknownSubagent, "")
 	}
-	full := self || target.Own || run.Owner == execution.SessionKey
+	full := self || target.Own || run.Owner == execution.SessionKey || request.AllowCrossProfileDetail
 	messages := ""
 	if run.Dir != "" {
 		messages = filepath.Join(run.Dir, subagentMessagesName)
@@ -81,6 +83,12 @@ func (m profileMessenger) InspectSubagent(_ context.Context, request native.Suba
 		}
 		return inspection, nil
 	}
+	// A run that records no starter was started by its own profile: that is the caller's only
+	// when the run is the caller's or on the caller's profile.
+	callerFallback := ""
+	if self || target.Own {
+		callerFallback = execution.SessionKey
+	}
 	cwd := run.WorktreeDir
 	if self && execution.WorkspaceRoot != "" {
 		cwd = execution.WorkspaceRoot
@@ -90,7 +98,7 @@ func (m profileMessenger) InspectSubagent(_ context.Context, request native.Suba
 	}
 	detail := &native.SubagentDetail{
 		CWD:           cwd,
-		CallerProfile: subagentCallerProfile(run.Owner, execution.SessionKey),
+		CallerProfile: subagentCallerProfile(run.Owner, callerFallback),
 		StateDir:      run.Dir,
 		Messages:      messages,
 		TotalUsage:    knownTokenUsage(usage.TokenUsage),

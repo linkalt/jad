@@ -23,6 +23,12 @@ func (r *Resolver) SetRunStatus(status func(reference, profile string) string) {
 	r.runStatus.Store(&status)
 }
 
+// SetRunState sets the read of a session profile's newest run status with its start and end
+// times; profile_info shows the times beside the status SetRunStatus reads.
+func (r *Resolver) SetRunState(state func(reference, profile string) httpapi.RunState) {
+	r.runState.Store(&state)
+}
+
 // SetRunActive sets the check that tells whether a run of a session profile is still running.
 // The HTTP handler owns the run registry, so the service sets it once the handler is built.
 func (r *Resolver) SetRunActive(active func(reference, profile string) bool) {

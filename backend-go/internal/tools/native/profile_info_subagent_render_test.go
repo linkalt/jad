@@ -124,9 +124,11 @@ current input tokens: 77
 	}
 }
 
-func TestRenderSubagentInspectionTooLarge(t *testing.T) {
+func TestRenderSubagentInspectionIsCutOverTheLimit(t *testing.T) {
+	full := renderSubagentInspection(subagentRenderInspection(), 1<<20)
 	res := renderSubagentInspection(subagentRenderInspection(), 50)
-	if res.Error != "too_large" || res.Body != "" {
+	if res.Error == "too_large" || res.Body == "" || !strings.HasPrefix(res.Body, "cwd: \"/w/tree\"\n") {
 		t.Fatalf("res = %+v", res)
 	}
+	requireProfileInfoCut(t, "subagent 50", full, res, 50)
 }

@@ -37,7 +37,7 @@
           "minimum": 0,
           "maximum": 86400000,
           "default": 30000,
-          "description": "How long a finished run stays attachable, so a browser reload can still catch its completion."
+          "description": "How long a finished run stays attachable, so a browser reload can still catch its completion. It is also how long the status of a local profile (profile_info and profile_list), with its start and end times, is shown after its last run ended; then it is null."
         },
         "run_state_max_finished": {
           "type": "integer",

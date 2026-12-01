@@ -16,7 +16,7 @@ func TestExtensionProfileSettingsDefaults(t *testing.T) {
 	if info.ResponseMaxBytes != 16384 {
 		t.Errorf("profile_info limits = %+v", info)
 	}
-	if len(info.Remotes) != 0 || info.HidePaths {
+	if len(info.Remotes) != 0 || info.HidePaths || info.AllowCrossProfileDetail {
 		t.Errorf("profile_info switches = %+v", info)
 	}
 	action, err := normalizeExtensionProfileActionSettings(extensionTranscriptSection("profile_action", `{}`), "s.json", NativePathPolicy{})
@@ -44,6 +44,11 @@ func TestExtensionProfileInfoSettingsBounds(t *testing.T) {
 		{"response_max_bytes over max", `{"response_max_bytes":4194305}`, false},
 		{"response_max_bytes string", `{"response_max_bytes":"big"}`, false},
 		{"hide_paths is not a key", `{"hide_paths":true}`, false},
+		{"allow_cross_profile_detail true", `{"allow_cross_profile_detail":true}`, true},
+		{"allow_cross_profile_detail false", `{"allow_cross_profile_detail":false}`, true},
+		{"allow_cross_profile_detail null", `{"allow_cross_profile_detail":null}`, true},
+		{"allow_cross_profile_detail string", `{"allow_cross_profile_detail":"yes"}`, false},
+		{"allow_cross_profile_detail number", `{"allow_cross_profile_detail":1}`, false},
 		{"unknown", `{"nope":1}`, false},
 	} {
 		_, err := normalizeExtensionProfileInfoSettings(extensionTranscriptSection("profile_info", tc.body), "s.json", NativePathPolicy{})
@@ -54,6 +59,21 @@ func TestExtensionProfileInfoSettingsBounds(t *testing.T) {
 	info, err := normalizeExtensionProfileInfoSettings(extensionTranscriptSection("profile_info", `{"response_max_bytes":null}`), "s.json", NativePathPolicy{})
 	if err != nil || info.ResponseMaxBytes != 16384 {
 		t.Errorf("null keys keep the defaults: %+v, %v", info, err)
+	}
+}
+
+// allow_cross_profile_detail is read as a boolean, off by default and when null, and its
+// wrong-typed value names the key.
+func TestExtensionProfileInfoAllowCrossProfileDetail(t *testing.T) {
+	for body, want := range map[string]bool{`{}`: false, `{"allow_cross_profile_detail":null}`: false, `{"allow_cross_profile_detail":false}`: false, `{"allow_cross_profile_detail":true}`: true} {
+		info, err := normalizeExtensionProfileInfoSettings(extensionTranscriptSection("profile_info", body), "s.json", NativePathPolicy{})
+		if err != nil || info.AllowCrossProfileDetail != want {
+			t.Errorf("%s: %+v, %v, want %v", body, info, err, want)
+		}
+	}
+	_, err := normalizeExtensionProfileInfoSettings(extensionTranscriptSection("profile_info", `{"allow_cross_profile_detail":"yes"}`), "s.json", NativePathPolicy{})
+	if err == nil || !strings.Contains(err.Error(), "tools.extension.profile_info.allow_cross_profile_detail must be a boolean") {
+		t.Errorf("wrong type: %v", err)
 	}
 }
 
@@ -182,6 +202,7 @@ func TestOwnToolsetTunesTheExtensionProfileTools(t *testing.T) {
 		{"info allow_children true", `{"extension":{"profile_info":{"allow_children":true}}}`, "set.extension.profile_info.allow_children cannot be changed"},
 		{"info max_entries", `{"extension":{"profile_info":{"max_entries":9}}}`, "set.extension.profile_info.max_entries cannot be changed by a profile's own toolset: it was removed from profile_info"},
 		{"info scan_max_entries", `{"extension":{"profile_info":{"scan_max_entries":99}}}`, "set.extension.profile_info.scan_max_entries cannot be changed by a profile's own toolset: it was removed from profile_info"},
+		{"info allow_cross_profile_detail", `{"extension":{"profile_info":{"allow_cross_profile_detail":true}}}`, "set.extension.profile_info.allow_cross_profile_detail cannot be changed by a profile's own toolset: it changes what the tool can reach"},
 		{"info unknown", `{"extension":{"profile_info":{"later":1}}}`, "set.extension.profile_info.later is not one"},
 		{"action unknown", `{"extension":{"profile_action":{"later":1}}}`, "set.extension.profile_action.later is not one"},
 		{"edit retired", `{"extension":{"profile_edit":{}}}`, "set.extension.profile_edit was removed; " + retiredProfileEditHint},

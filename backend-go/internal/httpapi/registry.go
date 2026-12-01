@@ -272,8 +272,10 @@ type activeRun struct {
 	key       string
 	turnID    string
 	startedAt string
-	source    string
-	caller    string
+	// started is the time startedAt names, kept for the run-state snapshot (RunState).
+	started time.Time
+	source  string
+	caller  string
 	// chain is the profiles a tool-started run descends through, ending with its own; set
 	// under mu before the run starts, empty for a user run.
 	chain []string
@@ -445,13 +447,15 @@ func (r *runRegistry) beginFrom(key, turnID, source, caller string) (*activeRun,
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	started := time.Now().UTC()
 	run := &activeRun{
 		registry:     r,
 		key:          key,
 		turnID:       turnID,
 		source:       source,
 		caller:       caller,
-		startedAt:    time.Now().UTC().Format("2006-01-02T15:04:05.000Z"),
+		startedAt:    started.Format("2006-01-02T15:04:05.000Z"),
+		started:      started,
 		cancel:       cancel,
 		ctx:          ctx,
 		steerEnabled: r.steerLimit > 0,
@@ -661,6 +665,17 @@ func (r *activeRun) state() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.status
+}
+
+// snapshot is the run's status and times read together under mu.
+func (r *activeRun) snapshot() RunState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	state := RunState{Status: r.status, StartedAt: r.started}
+	if !r.finishedAt.IsZero() {
+		state.FinishedAt = r.finishedAt.UTC()
+	}
+	return state
 }
 
 func (r *activeRun) summary() runSummary {

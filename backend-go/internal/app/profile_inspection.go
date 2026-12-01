@@ -32,9 +32,12 @@ func (m profileMessenger) CheckProfileCaller(_ context.Context, execution tools.
 // before any target is looked up. The target is bound once (profileInfoTarget), then its loaded transcript
 // path is judged by the caller's read rules before its usage is read without opening its store.
 // The caller's own profile shows its detail, read from the same loaded configuration; another
-// profile shows only its identity and the input tokens of its last completed response. Every
-// failure is a class (native.ProfileInspectionError) or the target's access refusal, never a
-// path or another profile's diagnostic.
+// profile shows only its identity and the input tokens of its last completed response, unless
+// the tool's allow_cross_profile_detail grants its detail too (the target's access, the transcript
+// rules and hide-paths are judged first either way, and only the caller's own profile is read
+// with the caller's plan mode and environment). Every failure is a class
+// (native.ProfileInspectionError) or the target's access refusal, never a path or another
+// profile's diagnostic.
 func (m profileMessenger) InspectProfile(_ context.Context, request native.ProfileInspectionRequest) (native.ProfileInspection, error) {
 	if request.TranscriptDenied == nil {
 		return native.ProfileInspection{}, inspectionFailure(native.ProfileInspectionUnavailable, "")
@@ -50,7 +53,8 @@ func (m profileMessenger) InspectProfile(_ context.Context, request native.Profi
 	if request.TranscriptDenied(config.MessagesPath) {
 		return native.ProfileInspection{}, inspectionFailure(native.ProfileInspectionTranscriptDenied, "")
 	}
-	if target.Own && request.HidePaths {
+	detailed := target.Own || request.AllowCrossProfileDetail
+	if detailed && request.HidePaths {
 		return native.ProfileInspection{}, inspectionFailure(native.ProfileInspectionPathsHidden, "")
 	}
 	// ownReason is the cause a failure of the caller's own detail tells; another profile's
@@ -65,19 +69,16 @@ func (m profileMessenger) InspectProfile(_ context.Context, request native.Profi
 	if err != nil {
 		return native.ProfileInspection{}, inspectionFailure(native.ProfileInspectionUnavailable, ownReason(err))
 	}
-	inspection := native.ProfileInspection{Workspace: target.Location.Root.ID, Session: target.Location.SessionID, Profile: config.Profile, Status: m.profileRunStatus(target.Location.Reference, config.Profile)}
-	if !target.Own {
+	status, startedAt, finishedAt := m.profileRunWithTimes(target.Location.Reference, config.Profile)
+	inspection := native.ProfileInspection{Workspace: target.Location.Root.ID, Session: target.Location.SessionID, Profile: config.Profile, Status: status, StatusStartedAt: startedAt, StatusFinishedAt: finishedAt}
+	if !detailed {
 		if usage.Current != nil && usage.Current.InputTokens != nil {
 			tokens := *usage.Current.InputTokens
 			inspection.ContextTokens = &tokens
 		}
 		return inspection, nil
 	}
-	run := sessionfs.ProfileRun{PlanMode: request.Execution.PlanMode}
-	if request.Execution.Environment != nil {
-		run.HasEnvironment, run.Sandbox = true, request.Execution.Environment.Sandbox
-	}
-	stored, err := sessionfs.ReadProfileConfig(config, run)
+	stored, err := sessionfs.ReadProfileConfig(config, inspectionProfileRun(target.Own, request.Execution))
 	if err != nil {
 		return native.ProfileInspection{}, inspectionFailure(native.ProfileInspectionUnavailable, ownReason(err))
 	}
@@ -148,15 +149,69 @@ func ownFileRevisions(files []sessionfs.ProfileDocument, failure string) *native
 	return &native.ProfileFileRevisions{Revisions: revisions}
 }
 
+// inspectionProfileRun is the run state a profile's configuration is read with. The caller's plan
+// mode and environment describe the caller's own profile only; another profile's configuration is
+// read without them.
+func inspectionProfileRun(own bool, execution tools.ExecutionContext) sessionfs.ProfileRun {
+	var run sessionfs.ProfileRun
+	if own {
+		run.PlanMode = execution.PlanMode
+		if execution.Environment != nil {
+			run.HasEnvironment, run.Sandbox = true, execution.Environment.Sandbox
+		}
+	}
+	return run
+}
+
 // profileRunStatus is the status of a profile's turns: running while a run of it goes, queued
 // while a profile_message call waits for it, else the newest run the registry still holds
 // (completed is done, aborted is stopped, failed is failed). "" when none is tracked: a profile
 // has no stored run, so it is never timed_out or lost.
 func (m profileMessenger) profileRunStatus(reference, profile string) string {
-	status := ""
+	registry := ""
 	if read := m.resolver.runStatus.Load(); read != nil {
-		status = (*read)(reference, profile)
+		registry = (*read)(reference, profile)
 	}
+	return m.profileStatusOf(reference, profile, registry)
+}
+
+// profileRunTimeLayout is the layout of the times of a profile's status: UTC with milliseconds, as
+// the run summaries of the HTTP API write them.
+const profileRunTimeLayout = "2006-01-02T15:04:05.000Z"
+
+// profileRunWithTimes is profileRunStatus with the UTC times the registry holds for the run that
+// status describes: when it started and, once it ended, when it ended. A queued or untracked
+// profile has none, nor does a status the registry's run state does not agree with: a state of
+// another status is a state of another run, and its times are not shown.
+func (m profileMessenger) profileRunWithTimes(reference, profile string) (status, startedAt, finishedAt string) {
+	registry := ""
+	if read := m.resolver.runStatus.Load(); read != nil {
+		registry = (*read)(reference, profile)
+	}
+	status = m.profileStatusOf(reference, profile, registry)
+	if registry == "" || status == "" || status == native.ProfileStatusQueued {
+		return status, "", ""
+	}
+	read := m.resolver.runState.Load()
+	if read == nil {
+		return status, "", ""
+	}
+	state := (*read)(reference, profile)
+	if state.Status != registry {
+		return status, "", ""
+	}
+	if !state.StartedAt.IsZero() {
+		startedAt = state.StartedAt.UTC().Format(profileRunTimeLayout)
+	}
+	if !state.FinishedAt.IsZero() {
+		finishedAt = state.FinishedAt.UTC().Format(profileRunTimeLayout)
+	}
+	return status, startedAt, finishedAt
+}
+
+// profileStatusOf is the profile's status given the status the registry holds for its newest
+// run (registry, "" for none).
+func (m profileMessenger) profileStatusOf(reference, profile, status string) string {
 	running := status == "running"
 	if status == "" {
 		if active := m.resolver.runActive.Load(); active != nil {
