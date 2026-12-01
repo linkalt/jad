@@ -93,9 +93,19 @@ func (c *steppedClock) now() time.Time {
 // one per response, and returns its directory.
 func writeTranscript(t *testing.T, root, name string, texts ...string) string {
 	t.Helper()
+	dir, err := writeTranscriptErr(root, name, texts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// writeTranscriptErr is writeTranscript returning its error, for a fake child that runs in a
+// goroutine of its own, where t.Fatal is not allowed.
+func writeTranscriptErr(root, name string, texts ...string) (string, error) {
 	dir := filepath.Join(root, name)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
+		return "", err
 	}
 	var lines []string
 	lines = append(lines, `{"type":"message","role":"user","content":[{"type":"input_text","text":"task"}]}`)
@@ -109,9 +119,9 @@ func writeTranscript(t *testing.T, root, name string, texts ...string) string {
 		lines = append(lines, `{"type":"function_call_output","call_id":"c","output":"response.completed is only words here"}`)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "messages.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
+		return "", err
 	}
-	return dir
+	return dir, nil
 }
 
 func manifestOf(t *testing.T, dir, id string) subagentManifest {

@@ -80,7 +80,11 @@ func transcribingLauncher(t *testing.T, root string) *fakeLauncher {
 		runs++
 		name := fmt.Sprintf("call-%s-%d", request.CallID, runs)
 		mu.Unlock()
-		dir := writeTranscript(t, root, name, "the answer")
+		// A run goroutine: t.Fatal is not allowed here, so the failure is the run's error.
+		dir, err := writeTranscriptErr(root, name, "the answer")
+		if err != nil {
+			return SubagentResult{}, err
+		}
 		request.OnTranscript(dir)
 		return SubagentResult{Text: "the answer", Rounds: 1}, nil
 	}}
@@ -261,12 +265,40 @@ func TestResumedRunIsAnAsyncHandleAndWaitStatusStopWorkOnIt(t *testing.T) {
 	open := holdUntilHandle(t, launcher)
 	out := resumeCall(t, catalog, testSessionKey, `{"resume":"`+source+`","task":"more","wait_ms":0}`)
 	resumed := runIDOf(t, out)
-	open()
 	if v2HeadOf(t, out)["resumed_from"] != source {
 		t.Fatalf("result lacks resumed_from:\n%s", out)
 	}
 	if got := manager.byID(resumed); got == nil || got.resumedFrom != source {
 		t.Fatalf("the resumed run does not name its source: %+v", got)
+	}
+	// Status: the held resumed run is an async handle that is still running.
+	if status := asyncCall(t, catalog, `{"action":"status","ids":["`+resumed+`"]}`); !strings.Contains(status, "running") {
+		t.Fatalf("status of the held resumed run:\n%s", status)
+	}
+	// Wait: once released it finishes, and by then its transcript and manifest are written, so
+	// nothing of it outlives the test's temp dir.
+	open()
+	waited := asyncCall(t, catalog, `{"action":"wait","ids":["`+resumed+`"],"wait_ms":60000}`)
+	if !strings.Contains(waited, "== "+resumed+" done") {
+		t.Fatalf("wait did not end the resumed run:\n%s", waited)
+	}
+	// Stop: a second resumed run, held again, is stopped through the async tool and has ended
+	// before the test returns. Its gate is never opened by the test: the stop ends the run.
+	holdUntilHandle(t, launcher)
+	second := runIDOf(t, resumeCall(t, catalog, testSessionKey, `{"resume":"`+source+`","task":"again","wait_ms":0}`))
+	if second == resumed {
+		t.Fatalf("the second resume reused run %s", resumed)
+	}
+	if stopped := asyncCall(t, catalog, `{"action":"stop","ids":["`+second+`"]}`); !strings.HasPrefix(stopped, `{"state":"stopped"`) {
+		t.Fatalf("stop result:\n%s", stopped)
+	}
+	got := manager.byID(second)
+	if got == nil {
+		t.Fatalf("the second resumed run %s is unknown", second)
+	}
+	<-got.done
+	if got.active() {
+		t.Fatalf("the stopped run is still active: %+v", got)
 	}
 }
 

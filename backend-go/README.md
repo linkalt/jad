@@ -4,6 +4,9 @@
 
 The backend builds with plain `go build ./cmd/jad`: no cgo, no generator step. (Until native.fetch was removed it needed `go generate ./internal/tools/native` for Xberg's HTML converter; a leftover `internal/tools/native/html-to-markdown-rs_cgo_link.go` from that step now breaks the build and can be deleted.)
 
+For a VPS release (backend binary and the `frontend_new/dist` bundle together, so `dist` is never stale), operators run `../scripts/build-release.sh`; `--dry-run` prints its steps.
+It runs `npm run build` and the `astryx doctor --built` gate: coding-agent and executor sessions never run it except with `--dry-run`.
+
 ## Performance regressions
 
 Timings differ between machines and runs, so none is stored in a test. Two checks split the work:
