@@ -107,11 +107,12 @@ func (m boundMutation) Compact(ctx context.Context) (httpapi.CompactionResponse,
 		return result, &httpapi.StatusError{Code: http.StatusConflict, Message: blocked.ClientMessage()}
 	}
 	compacted, err := m.shared.compactPreservingUsage(m.config, transcript.CompactionOptions{
-		TurnType:      m.config.Compaction.TurnType,
-		KeepTurns:     m.config.Compaction.KeepTurns,
-		KeepToolPairs: m.config.Compaction.KeepToolPairs,
-		BackupMode:    m.config.Compaction.BackupMode,
-		AppendLimit:   m.config.Compaction.AppendLimit,
+		TurnType:        m.config.Compaction.TurnType,
+		KeepTurns:       m.config.Compaction.KeepTurns,
+		KeepToolPairs:   m.config.Compaction.KeepToolPairs,
+		BackupMode:      m.config.Compaction.BackupMode,
+		AppendLimit:     m.config.Compaction.AppendLimit,
+		OnCorruptBackup: m.config.Compaction.OnCorruptBackup,
 	})
 	if err != nil {
 		return result, fmt.Errorf("compact session transcript: %w", err)

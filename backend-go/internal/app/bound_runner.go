@@ -255,14 +255,15 @@ func (r boundRunner) runLocked(ctx context.Context, input json.RawMessage, optio
 		}
 	}
 	options.AutomaticCompaction = &session.AutomaticCompactionSettings{
-		Enabled:       r.config.Compaction.AutoEnabled,
-		TriggerTokens: r.config.Compaction.TriggerTokens,
-		TurnType:      r.config.Compaction.TurnType,
-		KeepTurns:     r.config.Compaction.KeepTurns,
-		KeepToolPairs: r.config.Compaction.KeepToolPairs,
-		BackupMode:    r.config.Compaction.BackupMode,
-		AppendLimit:   r.config.Compaction.AppendLimit,
-		Overflow:      overflowSettings(r.config, r.resolver.logger, r.reference),
+		Enabled:         r.config.Compaction.AutoEnabled,
+		TriggerTokens:   r.config.Compaction.TriggerTokens,
+		TurnType:        r.config.Compaction.TurnType,
+		KeepTurns:       r.config.Compaction.KeepTurns,
+		KeepToolPairs:   r.config.Compaction.KeepToolPairs,
+		BackupMode:      r.config.Compaction.BackupMode,
+		AppendLimit:     r.config.Compaction.AppendLimit,
+		OnCorruptBackup: r.config.Compaction.OnCorruptBackup,
+		Overflow:        overflowSettings(r.config, r.resolver.logger, r.reference),
 	}
 	options.MidStreamRetry = midStreamRetry(r.config.ProviderRetry, r.resolver.logger)
 	options.NextSessionTurn = nextSessionTurn

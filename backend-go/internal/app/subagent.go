@@ -139,14 +139,15 @@ func compactionFor(base sessionfs.SessionConfig, agent sessionfs.NativeSubagentA
 		overflow = overflowSettings(base, logger, reference)
 	}
 	return &session.AutomaticCompactionSettings{
-		Enabled:       enabled,
-		TriggerTokens: compaction.TriggerTokens,
-		TurnType:      compaction.TurnType,
-		KeepTurns:     compaction.KeepTurns,
-		KeepToolPairs: compaction.KeepToolPairs,
-		BackupMode:    compaction.BackupMode,
-		AppendLimit:   compaction.AppendLimit,
-		Overflow:      overflow,
+		Enabled:         enabled,
+		TriggerTokens:   compaction.TriggerTokens,
+		TurnType:        compaction.TurnType,
+		KeepTurns:       compaction.KeepTurns,
+		KeepToolPairs:   compaction.KeepToolPairs,
+		BackupMode:      compaction.BackupMode,
+		AppendLimit:     compaction.AppendLimit,
+		OnCorruptBackup: compaction.OnCorruptBackup,
+		Overflow:        overflow,
 	}
 }
 

@@ -73,6 +73,33 @@ func TestNormalizeCompactionAppendLimit(t *testing.T) {
 	}
 }
 
+func TestNormalizeCompactionOnCorruptBackup(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{``, "fail"},
+		{`{}`, "fail"},
+		{`{"keepbackup":null}`, "fail"},
+		{`{"keepbackup":{}}`, "fail"},
+		{`{"keepbackup":{"on_corrupt":null}}`, "fail"},
+		{`{"keepbackup":{"on_corrupt":"fail"}}`, "fail"},
+		{`{"keepbackup":{"on_corrupt":"quarantine"}}`, "quarantine"},
+		{`{"backup_mode":"replace","keepbackup":{"append_limit":2,"on_corrupt":"quarantine"}}`, "quarantine"},
+	} {
+		settings, err := normalizeCompaction(json.RawMessage(tc.raw), "setting.json")
+		if err != nil || settings.OnCorruptBackup != tc.want {
+			t.Errorf("%q: on_corrupt = %q, err=%v; want %q", tc.raw, settings.OnCorruptBackup, err, tc.want)
+		}
+	}
+	for _, raw := range []string{`""`, `"Quarantine"`, `"repair"`, `"skip"`, `true`, `1`, `[]`, `{}`} {
+		_, err := normalizeCompaction(json.RawMessage(`{"keepbackup":{"on_corrupt":`+raw+`}}`), "setting.json")
+		if err == nil || !strings.Contains(err.Error(), "setting.json: compaction.keepbackup.on_corrupt must be fail or quarantine") {
+			t.Errorf("on_corrupt %s: err = %v, want the value error", raw, err)
+		}
+	}
+}
+
 // The settings that were removed are ignored, not applied and not refused: a setting.json
 // written for them still loads.
 func TestNormalizeCompactionIgnoresRemovedSummaryAndMinTurns(t *testing.T) {
@@ -113,12 +140,7 @@ func TestAppendLimitSchemaMatchesTheLoader(t *testing.T) {
 		t.Error("setting.schema.json still has compaction.summary")
 	}
 	var keepbackup struct {
-		Properties map[string]struct {
-			Type    string `json:"type"`
-			Default int    `json:"default"`
-			Minimum *int   `json:"minimum"`
-			Maximum *int   `json:"maximum"`
-		} `json:"properties"`
+		Properties map[string]json.RawMessage `json:"properties"`
 	}
 	if err := json.Unmarshal(schema.Properties.Compaction.Properties["keepbackup"], &keepbackup); err != nil {
 		t.Fatal(err)
@@ -126,9 +148,18 @@ func TestAppendLimitSchemaMatchesTheLoader(t *testing.T) {
 	if _, ok := keepbackup.Properties["min_turns"]; ok {
 		t.Error("setting.schema.json still has compaction.keepbackup.min_turns")
 	}
-	field, ok := keepbackup.Properties["append_limit"]
+	raw, ok := keepbackup.Properties["append_limit"]
 	if !ok {
 		t.Fatal("setting.schema.json has no compaction.keepbackup.append_limit")
+	}
+	var field struct {
+		Type    string `json:"type"`
+		Default int    `json:"default"`
+		Minimum *int   `json:"minimum"`
+		Maximum *int   `json:"maximum"`
+	}
+	if err := json.Unmarshal(raw, &field); err != nil {
+		t.Fatal(err)
 	}
 	settings, err := normalizeCompaction(nil, "setting.json")
 	if err != nil {
@@ -136,6 +167,28 @@ func TestAppendLimitSchemaMatchesTheLoader(t *testing.T) {
 	}
 	if field.Type != "integer" || field.Default != settings.AppendLimit || field.Minimum == nil || *field.Minimum != 0 || field.Maximum == nil || *field.Maximum != maxKeepBackupTurns {
 		t.Fatalf("schema append_limit = %+v, loader default %d max %d", field, settings.AppendLimit, maxKeepBackupTurns)
+	}
+	raw, ok = keepbackup.Properties["on_corrupt"]
+	if !ok {
+		t.Fatal("setting.schema.json has no compaction.keepbackup.on_corrupt")
+	}
+	var onCorrupt struct {
+		Type    string   `json:"type"`
+		Enum    []string `json:"enum"`
+		Default string   `json:"default"`
+	}
+	if err := json.Unmarshal(raw, &onCorrupt); err != nil {
+		t.Fatal(err)
+	}
+	if onCorrupt.Type != "string" || !reflect.DeepEqual(onCorrupt.Enum, []string{"fail", "quarantine"}) || onCorrupt.Default != settings.OnCorruptBackup {
+		t.Fatalf("schema on_corrupt = %+v, loader default %q", onCorrupt, settings.OnCorruptBackup)
+	}
+	// Every value the schema allows loads, and the loader refuses the ones it does not.
+	for _, value := range onCorrupt.Enum {
+		loaded, err := normalizeCompaction(json.RawMessage(`{"keepbackup":{"on_corrupt":"`+value+`"}}`), "setting.json")
+		if err != nil || loaded.OnCorruptBackup != value {
+			t.Errorf("on_corrupt %q: %q, %v", value, loaded.OnCorruptBackup, err)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 
+	"jad/backend-go/internal/logging"
 	"jad/backend-go/internal/sessionfs"
 	"jad/backend-go/internal/transcript"
 	"jad/backend-go/internal/webui"
@@ -29,6 +30,10 @@ func (s *sharedSession) compactPreservingUsage(config sessionfs.SessionConfig, o
 		result, err = s.store.CompactHistory(options)
 		return result.Compacted, err
 	})
+	if result.QuarantinedBackupPath != "" {
+		// Also when the compaction failed after the backup was moved aside.
+		logging.Or(s.logger).Warn("corrupt compaction backup moved aside and replaced by a new backup (compaction.keepbackup.on_corrupt is quarantine)", "session", config.SessionName, "profile", config.Profile, "backup", s.options.MessagesBackupPath, "quarantined", result.QuarantinedBackupPath)
+	}
 	return result, err
 }
 

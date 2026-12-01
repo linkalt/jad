@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -208,5 +209,133 @@ func TestSubagentCompactionSettingsCarryTheAppendLimit(t *testing.T) {
 	settings := compactionFor(base, sessionfs.NativeSubagentAgent{}, nil, "")
 	if settings.AppendLimit != 7 || settings.BackupMode != "append" {
 		t.Fatalf("sub-agent compaction settings = %+v", settings)
+	}
+}
+
+func appBackupQuarantined(t *testing.T, backup string) []string {
+	t.Helper()
+	kept, err := filepath.Glob(backup + ".corrupt-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kept
+}
+
+// keepbackup.on_corrupt quarantine lets a manual compaction go on past a corrupt backup:
+// the corrupt file is kept beside the new backup and the log names it. Changing the setting
+// takes effect on the next compaction, in both directions.
+func TestManualCompactionQuarantinesACorruptBackupWhenAsked(t *testing.T) {
+	logs := &lockedBuffer{}
+	_, api, messagesPath := startPreCompactService(t, compactionSettings("append", map[string]any{"append_limit": 2}), nil, logs)
+	backup := filepath.Join(filepath.Dir(messagesPath), "messages.backup.jsonl")
+	corrupt := `{"type":"message","role":"user","content":[]}` + "\n{oops\n"
+	if err := os.WriteFile(backup, []byte(corrupt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	compact := func() (int, string) {
+		response := postEmptyMutation(t, api.URL+"/api/sessions/local:one/compact", integrationAPIToken)
+		return response.StatusCode, readMutationResponse(t, response)
+	}
+	if status, body := compact(); status != http.StatusInternalServerError {
+		t.Fatalf("compact with the default on_corrupt: status=%d body=%s; want a server error", status, body)
+	}
+	if got, _ := os.ReadFile(backup); string(got) != corrupt || len(appBackupQuarantined(t, backup)) != 0 {
+		t.Fatalf("the default moved or changed the backup: %q %v", got, appBackupQuarantined(t, backup))
+	}
+
+	sessionFile := filepath.Join(filepath.Dir(messagesPath), "..", "..", "..", "..", "sessions", "one.json")
+	setOnCorrupt := func(value string) {
+		t.Helper()
+		data, err := os.ReadFile(sessionFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var session map[string]any
+		if err := json.Unmarshal(data, &session); err != nil {
+			t.Fatal(err)
+		}
+		keepbackup := session["settings"].(map[string]any)["compaction"].(map[string]any)["keepbackup"].(map[string]any)
+		keepbackup["on_corrupt"] = value
+		data, err = json.Marshal(session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(sessionFile, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setOnCorrupt("quarantine")
+	if status, body := compact(); status != http.StatusOK || !strings.Contains(body, `"compacted":true`) {
+		t.Fatalf("compact with quarantine: status=%d body=%s", status, body)
+	}
+	kept := appBackupQuarantined(t, backup)
+	if len(kept) != 1 {
+		t.Fatalf("quarantined files = %v", kept)
+	}
+	if got, _ := os.ReadFile(kept[0]); string(got) != corrupt {
+		t.Fatalf("the quarantined file = %q", got)
+	}
+	if got := appBackupUserTexts(t, backup); got != "old context,latest context" {
+		t.Fatalf("new backup user turns = %q, want the transcript as it was", got)
+	}
+	if !strings.Contains(logs.String(), "corrupt compaction backup moved aside") || !strings.Contains(logs.String(), kept[0]) {
+		t.Fatalf("the log does not name the quarantined file %s:\n%s", kept[0], logs.String())
+	}
+}
+
+// The run's automatic compaction takes on_corrupt from the session too.
+func TestAutomaticCompactionInARunQuarantinesACorruptBackupWhenAsked(t *testing.T) {
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, event := range []string{
+			`{"type":"response.output_item.done","output_index":0,"item":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}}`,
+			`{"type":"response.completed","response":{"id":"resp-auto","status":"completed","model":"gpt-test","usage":{"input_tokens":100},"output":[]}}`,
+			"[DONE]",
+		} {
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", event); err != nil {
+				return
+			}
+		}
+	}))
+	defer provider.Close()
+	logs := &lockedBuffer{}
+	settings := compactionSettings("append", map[string]any{"append_limit": 2, "on_corrupt": "quarantine"})
+	settings["max_tool_rounds"] = 1
+	settings["compaction"].(map[string]any)["auto_enabled"] = true
+	settings["compaction"].(map[string]any)["trigger_tokens"] = 1
+	_, api, messagesPath := startPreCompactService(t, settings, provider, logs)
+	backup := filepath.Join(filepath.Dir(messagesPath), "messages.backup.jsonl")
+	corrupt := "{oops\n"
+	if err := os.WriteFile(backup, []byte(corrupt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequest(http.MethodPost, api.URL+"/api/sessions/local:one/run", strings.NewReader(`{"input":"continue"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer "+integrationAPIToken)
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("run status=%d body=%s", response.StatusCode, body)
+	}
+	kept := appBackupQuarantined(t, backup)
+	if len(kept) != 1 {
+		t.Fatalf("quarantined files = %v\nlogs:\n%s", kept, logs.String())
+	}
+	if got, _ := os.ReadFile(kept[0]); string(got) != corrupt {
+		t.Fatalf("the quarantined file = %q", got)
+	}
+	if got, _ := os.ReadFile(backup); strings.Contains(string(got), "{oops") || !strings.Contains(string(got), `"role":"user"`) {
+		t.Fatalf("the new backup = %q", got)
+	}
+	if !strings.Contains(logs.String(), "corrupt compaction backup moved aside") {
+		t.Fatalf("no quarantine warning in the log:\n%s", logs.String())
 	}
 }

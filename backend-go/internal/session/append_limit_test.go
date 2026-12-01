@@ -132,3 +132,52 @@ func TestAutomaticCompactionStopsOnACorruptBackupWithAppendLimit(t *testing.T) {
 		t.Fatalf("history after the failed compaction = %q, %v", history, err)
 	}
 }
+
+// compaction.keepbackup.on_corrupt reaches the automatic compaction: with quarantine a
+// corrupt backup is moved aside and replaced, and the run goes on; with fail, or left out,
+// the run stops as before.
+func TestAutomaticCompactionQuarantinesACorruptBackupWhenAsked(t *testing.T) {
+	for _, tc := range []struct {
+		onCorrupt  string
+		quarantine bool
+	}{{"", false}, {"fail", false}, {"quarantine", true}} {
+		t.Run("on_corrupt="+tc.onCorrupt, func(t *testing.T) {
+			store, journal, root := newAutomaticCompactionStore(t, "")
+			backup := filepath.Join(root, "messages.backup.jsonl")
+			if err := os.WriteFile(backup, []byte("{oops\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			appendOlderCompactionTurn(t, store, journal)
+			event := responses.Event{Type: "response.completed", Raw: json.RawMessage(`{"type":"response.completed","response":{"id":"resp-1","status":"completed","usage":{"input_tokens":100},"output":[]}}`)}
+			runner, err := NewRunner(store, &fakeStreamer{events: []responses.Event{event}}, ModelSettings{Model: "gpt-test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = runner.Run(context.Background(), json.RawMessage(`"new request"`), RunOptions{
+				AutomaticCompaction: &AutomaticCompactionSettings{Enabled: true, TriggerTokens: 100, TurnType: "assistant_final", KeepTurns: 1, BackupMode: "append", AppendLimit: 2, OnCorruptBackup: tc.onCorrupt},
+			})
+			kept, _ := filepath.Glob(backup + ".corrupt-*")
+			if !tc.quarantine {
+				if err == nil || len(kept) != 0 {
+					t.Fatalf("Run() error = %v, quarantined %v; want the run to stop", err, kept)
+				}
+				if got, _ := os.ReadFile(backup); string(got) != "{oops\n" {
+					t.Fatalf("the backup was changed: %q", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if len(kept) != 1 {
+				t.Fatalf("quarantined files = %v", kept)
+			}
+			if got, _ := os.ReadFile(kept[0]); string(got) != "{oops\n" {
+				t.Fatalf("the quarantined file = %q", got)
+			}
+			if got, _ := os.ReadFile(backup); !strings.Contains(string(got), "older context") || strings.Contains(string(got), "{oops") {
+				t.Fatalf("the new backup = %q, want the transcript as it was before the compaction", got)
+			}
+		})
+	}
+}

@@ -79,6 +79,8 @@ type Compaction struct {
 	KeepBackupTurns  int
 	// AppendLimit is compaction.keepbackup.append_limit: with backup_mode append, the backup keeps only the newest this many user turns after each compaction; 0 keeps every turn.
 	AppendLimit int
+	// OnCorruptBackup is compaction.keepbackup.on_corrupt: "fail" (default) stops a compaction whose backup (backup_mode append, append_limit above 0) holds a record that is not a JSON object or is too large; "quarantine" moves that backup aside and starts a new one from the live transcript.
+	OnCorruptBackup string
 	// Overflow is compaction.overflow (off by default; needs auto_enabled).
 	Overflow CompactionOverflow
 }
@@ -894,6 +896,7 @@ func normalizeCompaction(raw json.RawMessage, path string) (Compaction, error) {
 		KeepTurns:        1,
 		BackupMode:       "append",
 		KeepBackupTurns:  defaultKeepBackupTurns,
+		OnCorruptBackup:  "fail",
 		Overflow:         DefaultCompactionOverflow(),
 	}
 	if len(raw) == 0 {
@@ -976,6 +979,13 @@ func normalizeCompaction(raw json.RawMessage, path string) (Compaction, error) {
 				return Compaction{}, configError("%s: compaction.keepbackup.append_limit must be an integer between 0 and %d", path, maxKeepBackupTurns)
 			}
 			settings.AppendLimit = int(configured)
+		}
+		if value, ok := keepbackup["on_corrupt"]; ok && string(value) != "null" {
+			var onCorrupt string
+			if err := json.Unmarshal(value, &onCorrupt); err != nil || (onCorrupt != "fail" && onCorrupt != "quarantine") {
+				return Compaction{}, configError("%s: compaction.keepbackup.on_corrupt must be fail or quarantine", path)
+			}
+			settings.OnCorruptBackup = onCorrupt
 		}
 	}
 	if settings.Overflow, err = normalizeCompactionOverflow(fields["overflow"], path); err != nil {

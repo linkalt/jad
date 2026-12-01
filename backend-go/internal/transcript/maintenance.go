@@ -47,7 +47,14 @@ type CompactionOptions struct {
 	BackupMode    string
 	// AppendLimit, with BackupMode append, keeps only the newest this many user turns in
 	// the backup after each append (see backupTranscript); 0 keeps every turn.
-	AppendLimit        int
+	AppendLimit int
+	// OnCorruptBackup says what a compaction does when the existing backup, with BackupMode
+	// append and AppendLimit above 0, holds a record that is not a JSON object or is too
+	// large: "" and "fail" stop the compaction with the backup and the transcript untouched;
+	// "quarantine" moves that backup aside (CompactionResult.QuarantinedBackupPath) and writes
+	// a new one from the live transcript. A corrupt record in the live transcript always
+	// fails.
+	OnCorruptBackup    string
 	PreserveResponseID string
 	// KeepLatestTurn keeps the newest turn (the latest user message and everything after
 	// it) whole, even when KeepTurns is 0 and with every tool pair assistant_final would
@@ -68,6 +75,9 @@ type CompactionResult struct {
 	CompactedItems int    `json:"compacted_items"`
 	RetainedItems  int    `json:"retained_items"`
 	BackupPath     string `json:"backup_path"`
+	// QuarantinedBackupPath is where the corrupt backup was moved when OnCorruptBackup is
+	// "quarantine" and it was; empty otherwise.
+	QuarantinedBackupPath string `json:"quarantined_backup_path,omitempty"`
 }
 
 // CompactHistory retains the configured recent input turns and atomically
@@ -86,6 +96,9 @@ func (s *TurnStore) CompactHistory(options CompactionOptions) (CompactionResult,
 	}
 	if options.BackupMode != "replace" && options.BackupMode != "append" {
 		return result, errors.New("backup mode must be replace or append")
+	}
+	if options.OnCorruptBackup != "" && options.OnCorruptBackup != "fail" && options.OnCorruptBackup != "quarantine" {
+		return result, errors.New("on corrupt backup must be fail or quarantine")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -170,7 +183,9 @@ func (s *TurnStore) CompactHistory(options CompactionOptions) (CompactionResult,
 		}
 	}
 	if s.options.MessagesBackupPath != "" {
-		if err := backupTranscript(s.journal.path, s.options.MessagesBackupPath, options.BackupMode, options.AppendLimit, s.journal.durability); err != nil {
+		quarantined, err := backupTranscriptRecovering(s.journal.path, s.options.MessagesBackupPath, options.BackupMode, options.AppendLimit, s.journal.durability, options.OnCorruptBackup)
+		result.QuarantinedBackupPath = quarantined
+		if err != nil {
 			return result, fmt.Errorf("backup transcript before compaction: %w", err)
 		}
 	}

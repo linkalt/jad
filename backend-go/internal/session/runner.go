@@ -88,6 +88,9 @@ type AutomaticCompactionSettings struct {
 	// AppendLimit, with BackupMode append, keeps only the newest this many user turns in the
 	// transcript backup; 0 keeps every turn.
 	AppendLimit int
+	// OnCorruptBackup, "fail" or "quarantine", says what a compaction does with a corrupt
+	// backup of the transcript (see transcript.CompactionOptions).
+	OnCorruptBackup string
 	// Overflow, when not nil and Enabled is true, compacts and sends a round again when
 	// the provider refused it for being over the context window; see OverflowSettings.
 	Overflow *OverflowSettings
@@ -1179,11 +1182,12 @@ func (r *Runner) compactAfterResponse(event json.RawMessage, calls []json.RawMes
 func (r *Runner) automaticCompactionOptions(options RunOptions) transcript.CompactionOptions {
 	settings := options.AutomaticCompaction
 	return transcript.CompactionOptions{
-		TurnType:      settings.TurnType,
-		KeepTurns:     settings.KeepTurns,
-		KeepToolPairs: settings.KeepToolPairs,
-		BackupMode:    settings.BackupMode,
-		AppendLimit:   settings.AppendLimit,
+		TurnType:        settings.TurnType,
+		KeepTurns:       settings.KeepTurns,
+		KeepToolPairs:   settings.KeepToolPairs,
+		BackupMode:      settings.BackupMode,
+		AppendLimit:     settings.AppendLimit,
+		OnCorruptBackup: settings.OnCorruptBackup,
 	}
 }
 
