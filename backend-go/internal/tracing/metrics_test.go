@@ -407,3 +407,92 @@ func TestMetricsCapToolLabelsUnderConcurrency(t *testing.T) {
 		t.Fatalf("duration series = %d", len(durations))
 	}
 }
+
+// TestSetupMetricsShutdownIsBoundedWhenAPeriodicPushHangs: the first periodic POST never
+// answers; shutdown cancels it instead of waiting for export_timeout_ms, still sends the final
+// push inside its budget and restores the previous recorder.
+func TestSetupMetricsShutdownIsBoundedWhenAPeriodicPushHangs(t *testing.T) {
+	var mu sync.Mutex
+	requests := 0
+	finals := make(chan string, 4)
+	hung := make(chan struct{})
+	release := make(chan struct{})
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		requests++
+		first := requests == 1
+		mu.Unlock()
+		if first {
+			close(hung)
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		finals <- string(body)
+	}))
+	defer collector.Close()
+	defer close(release)
+	settings := sessionfs.DefaultMetricsSettings()
+	settings.Enabled, settings.Endpoint, settings.ExportIntervalMS, settings.ExportTimeoutMS = true, collector.URL, 20, 3000
+	shutdown, err := SetupMetrics(settings, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, run := StartRun(context.Background(), "s", "p", "t", "cli")
+	EndRun(run, "completed", nil)
+	select {
+	case <-hung:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the periodic push never started")
+	}
+	started := time.Now()
+	err = ShutdownMetrics(shutdown, settings)
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	if elapsed > time.Second {
+		t.Fatalf("shutdown took %v with a 3s budget: it waited for the hung periodic push", elapsed)
+	}
+	select {
+	case body := <-finals:
+		if !strings.Contains(body, `"name":"jad.runs"`) {
+			t.Fatalf("final push = %s", body)
+		}
+	default:
+		t.Fatal("no final push arrived")
+	}
+	if meter.Load() != nil {
+		t.Fatal("shutdown left the recorder installed")
+	}
+	// A second call is a no-op: the once guard holds and nothing is sent.
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatalf("second shutdown: %v", err)
+	}
+}
+
+// TestSetupMetricsShutdownRestoresWhenTheBudgetIsGone: an expired context fails the shutdown
+// with that error, never hangs, and still takes the recorder off.
+func TestSetupMetricsShutdownRestoresWhenTheBudgetIsGone(t *testing.T) {
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer collector.Close()
+	settings := sessionfs.DefaultMetricsSettings()
+	settings.Enabled, settings.Endpoint = true, collector.URL
+	shutdown, err := SetupMetrics(settings, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, run := StartRun(context.Background(), "s", "p", "t", "cli")
+	EndRun(run, "completed", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := shutdown(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("shutdown with an expired context = %v, want context.Canceled", err)
+	}
+	if meter.Load() != nil {
+		t.Fatal("the recorder is still installed")
+	}
+}

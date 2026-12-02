@@ -60,7 +60,7 @@ func newJSONExporter(endpoint string, lookup func(string) string) (*jsonExporter
 		}
 	}
 	headers.Set("Content-Type", "application/json")
-	return &jsonExporter{url: target, headers: headers, client: &http.Client{}}, nil
+	return &jsonExporter{url: target, headers: headers, client: &http.Client{CheckRedirect: refuseRedirect}}, nil
 }
 
 func tracesURL(configured string, lookup func(string) string) string {
@@ -122,6 +122,11 @@ func (e *jsonExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnl
 	}
 	return nil
 }
+
+// refuseRedirect makes a 3xx answer the final response, so it fails as a non-2xx export:
+// following it would forward the OTLP headers (credentials) and the payload to a host the
+// operator never configured.
+func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // Shutdown releases nothing: each export is one request.
 func (e *jsonExporter) Shutdown(context.Context) error { return nil }

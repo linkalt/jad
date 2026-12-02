@@ -341,7 +341,9 @@ func SetupMetrics(settings sessionfs.MetricsSettings, logger *slog.Logger) (func
 	}
 	recorder := newMetricsRecorder(settings, time.Now())
 	restore := InstallMetrics(recorder)
-	stop := make(chan struct{})
+	// tickCtx bounds every periodic push: the stop func cancels it before it joins the
+	// goroutine, so a collector that hangs a periodic export cannot eat the shutdown budget.
+	tickCtx, cancelTicks := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	export := func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, time.Duration(settings.ExportTimeoutMS)*time.Millisecond)
@@ -354,10 +356,10 @@ func SetupMetrics(settings sessionfs.MetricsSettings, logger *slog.Logger) (func
 		defer ticker.Stop()
 		for {
 			select {
-			case <-stop:
+			case <-tickCtx.Done():
 				return
 			case <-ticker.C:
-				if err := export(context.Background()); err != nil && logger != nil {
+				if err := export(tickCtx); err != nil && logger != nil && tickCtx.Err() == nil {
 					logger.Warn("metrics export failed", slog.Any("error", err))
 				}
 			}
@@ -367,10 +369,16 @@ func SetupMetrics(settings sessionfs.MetricsSettings, logger *slog.Logger) (func
 	return func(ctx context.Context) error {
 		var err error
 		once.Do(func() {
-			close(stop)
-			<-done
+			// The recorder always comes off, even when the join or the final push fails.
+			defer restore()
+			cancelTicks()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				err = fmt.Errorf("metrics shutdown: waiting for the periodic export: %w", ctx.Err())
+				return
+			}
 			err = export(ctx)
-			restore()
 		})
 		return err
 	}, nil
@@ -410,7 +418,7 @@ func newMetricsExporter(settings sessionfs.MetricsSettings, lookup func(string) 
 		}
 	}
 	headers.Set("Content-Type", "application/json")
-	return &metricsExporter{url: target, headers: headers, client: &http.Client{}}, nil
+	return &metricsExporter{url: target, headers: headers, client: &http.Client{CheckRedirect: refuseRedirect}}, nil
 }
 
 func metricsURL(configured string, lookup func(string) string) string {

@@ -209,3 +209,53 @@ func TestExporterReportsARefusedExport(t *testing.T) {
 		t.Fatalf("an empty batch was sent: %v", err)
 	}
 }
+
+// TestExportersDoNotFollowRedirects: a 3xx from the collector is a failed export, and the
+// redirect target (which would get the OTLP headers and the payload) is never contacted.
+func TestExportersDoNotFollowRedirects(t *testing.T) {
+	target := &collector{}
+	targetServer := httptest.NewServer(target)
+	t.Cleanup(targetServer.Close)
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		http.Redirect(w, r, targetServer.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirector.Close)
+	lookup := lookupFrom(map[string]string{envHeaders: "Authorization=Bearer top-secret"})
+
+	spans, err := newJSONExporter(redirector.URL, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := tracetest.SpanStub{
+		Name:        "x",
+		SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}}),
+		StartTime:   time.Unix(1, 0), EndTime: time.Unix(2, 0),
+	}
+	err = spans.ExportSpans(context.Background(), []sdktrace.ReadOnlySpan{stub.Snapshot()})
+	if err == nil || !strings.Contains(err.Error(), "HTTP 307") || strings.Contains(err.Error(), "top-secret") {
+		t.Fatalf("span export error = %v, want the 307 and no header value", err)
+	}
+
+	settings := sessionfs.DefaultMetricsSettings()
+	settings.Enabled, settings.Endpoint = true, redirector.URL
+	metrics, err := newMetricsExporter(settings, lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := newMetricsRecorder(settings, time.Now())
+	restore := InstallMetrics(recorder)
+	defer restore()
+	_, run := StartRun(context.Background(), "s", "p", "t", "cli")
+	EndRun(run, "completed", nil)
+	err = metrics.export(context.Background(), recorder.snapshot("jad", time.Now()))
+	if err == nil || !strings.Contains(err.Error(), "HTTP 307") || strings.Contains(err.Error(), "top-secret") {
+		t.Fatalf("metrics export error = %v, want the 307 and no header value", err)
+	}
+
+	target.mu.Lock()
+	defer target.mu.Unlock()
+	if len(target.bodies) != 0 {
+		t.Fatalf("the redirect target got %d requests, want 0", len(target.bodies))
+	}
+}
