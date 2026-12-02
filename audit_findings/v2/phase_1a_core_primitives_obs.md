@@ -2,7 +2,7 @@
 
 - **Task Key (`code_context`):** `AUDIT-P1a` (manifest: `audit_findings/v2/context/phase_1a_map.md`; 211 entries at map time, more were added while fixing)
 - **Baseline Commit:** `d56b90a1` (task base; Step 0 baseline in `audit_findings/v2/00_baseline.md`)
-- **Fix commits (in order):** `0dea2668`, `058a6ef2`, `8db2016a`, `4c08daa1`, `6a3ce28a`, `c39e8d0a`, `e8081f66`, `a0c704d1`, `c6b818db`, `d000e831`, `82e125a6`, `6654b357`, `d544020b`
+- **Fix commits (in order):** `0dea2668`, `058a6ef2`, `8db2016a`, `4c08daa1`, `6a3ce28a`, `c39e8d0a`, `e8081f66`, `a0c704d1`, `c6b818db`, `d000e831`, `82e125a6`, `6654b357`, `d544020b`, `ba8875d4`, `232628c0`, `1ed25381`, `9410ee7d`, `2460201f`, `7bdad12d`, `4ab182b9`
 - **Scope:** 14 packages, 21 production files, 3,800 LOC, 177 functions/methods (measured at `d56b90a1`, equal to the plan): `fserr`, `serverconfig`, `logging`, `cronexpr`, `sessionlock`, `sessiongate`, `interactions`, `memorytrace`, `tracing`, `httpdebug`, `inprocess`, `responses`, `outputcheck`, `privatefile`. Cross-package callers (#191–#212) were evidence only.
 - **DECISIONS.md Checked:** the records mapped as #131–#149 (notably #139/#140 tracing, #141/#142 inprocess panic paths, #145 http_debug (#144 has no entry), #217 triggers/cron (#146 has no entry), #131/#147/#148 session lock, #133/#143 interaction ordering); prior audit item B-C2 (sessionlock) was not re-raised.
 - **Severity mapping:** the Decider ledger uses High/Medium/Low; for the §7 tracker High = P1, Medium = P2, Low/Nit/Perf = P3. No P0.
@@ -18,7 +18,10 @@ After the first fix plan the user said: "fix with non blocking/ low priority fin
 - **VERIFICATION_AUDIT round 3** (the brief calls it audit round 2) over `d56b90a1..020c9ef5`: slots deepseek PASS (0 blocking), opus FAIL (1 Medium), sol FAIL (6 Medium). Verdict **1/3 PASS, 2/3 FAIL**; neon stayed dropped. Reports: `tmp/AT-001/audit_r3_deepseek.md`, `audit_r3_opus.md`, `audit_r3_sol.md`; plan `tmp/AT-001/decider_plan_4.md`.
 - **AF-3 ledger (fixes):** AF-3-1 and AF-3-8 `ba8875d4` (cron first pass of a repeated hour; portable overflow test); AF-3-2 `232628c0` (inprocess cancel after status); AF-3-3 and AF-3-7 `1ed25381` (OTLP read bound, rune-safe refusal text, endpoint without credentials); AF-3-4/5/6 `9410ee7d` (httpdebug id seeding, rescan request kept on cap change, `body_file` wording); AF-3-9 `2460201f` (memorytrace test cleanup); AF-3-10 this docs commit.
 - **AF-3 not fixed:** AF-3-11 DEFER (darwin directory fsync, no evidence); AF-3-12/13/14 REJECT; AF-3-15 DEFER (test seams, no defect). Reasons are in `decider_plan_4.md`.
-- **Status of this phase:** fixes committed through `2460201f`; pending VERIFICATION_AUDIT round 4 over `d56b90a1..<docs head>`.
+- **VERIFICATION_AUDIT round 4** over `d56b90a1..999c3399`: **3/3 PASS** (deepseek, opus, sol); neon stayed dropped. Non-blocking notes became the AF-5 ledger below.
+- **AF-5 ledger (fixes):** AF-5-1 and AF-5-2 `7bdad12d` (httpdebug logs `io.ErrShortWrite` on a short body write; prune test with a non-zero cap that changes during the scan); AF-5-3 and AF-5-4 `4ab182b9` (inprocess `body.Close` guards a nil stop; the cronexpr `firstPass` comment states its single-transition limit); AF-5-5..8 this docs commit (report citations and placeholders, header SHAs, DECISIONS record of the endpoint redaction).
+- **AF-5 not fixed:** AF-5-9 REJECT (`pruneMu` is held across one `os.Remove` on purpose, D23); AF-5-10 DEFER (no seam to hit the locked remove window; AF-5-2 covers the ordering); AF-5-11 REJECT (the cancel wins once the status was sent, D20); AF-5-12 REJECT (the endpoint path is kept on purpose, D25). Reasons are in `decider_plan_5.md`.
+- **Status of this phase:** fixes committed through `4ab182b9`; pending VERIFICATION_AUDIT round 5 (last allowed) over `d56b90a1..<docs head>`.
 
 ## 1. State, Lock & Boundary Map (observed)
 - Interactions: `Broker.mu` protects the single slot, its timer and the per-run Seq; `notify` runs outside `b.mu` (#16), which is why delayed events can arrive out of order at the consumer (AF-1-8, AF-1-22).
@@ -54,7 +57,7 @@ After the first fix plan the user said: "fix with non blocking/ low priority fin
 | AF-1-19 | Low | `logging.New` chmod on a non-regular log path | DEFER → FIX (D12) | `c6b818db` |
 | AF-1-22 | Low | AF-1-8 residual: a delayed announce of an already ended question | FIX (D10) | `a0c704d1` |
 | AF-1-16 | — | `redactErrorURL` misses the redirect target | **REJECT**: `httpdebug.Transport` is a RoundTripper; each redirect hop is its own `RoundTrip` whose `request.URL` goes through `redactErrorURL`; `*url.Error` wrapping happens in `http.Client`, above the transport | — |
-| AF-1-20 | — | cron `*/n` in a day field counts as restricted (OR rule) (decision challenge) | **REJECT**: consistent with the #146 definition (restricted = not `*`); changing it would silently change existing schedules | — |
+| AF-1-20 | — | cron `*/n` in a day field counts as restricted (OR rule) (decision challenge) | **REJECT**: consistent with the #217 definition (restricted = not `*`); changing it would silently change existing schedules | — |
 | AF-1-21 | Nit | `Extend` clones `pending` twice (#13) | **REJECT**: no defect | — |
 | AF-1-18 | Perf | `snapshot` holds `mu` for the whole build; `writeBodyFile` is synchronous on the request path (#4, #37) | **DEFER**: unmeasured; the rules forbid speculative optimization and the architecture is accepted (#140). A perf item, not a defect | — |
 | D7 (cross-process) | — | the server and a CLI on one profile directory can still reuse httpdebug ids | **DEFER**: the fix would change the on-disk id/file contract (#145). Documented as an accepted limit in the DECISIONS `http_debug` record | — |
@@ -71,7 +74,8 @@ After the first fix plan the user said: "fix with non blocking/ low priority fin
 - **FINAL gate (Step 10):** `./.jad/exec/bash/verify-go.sh --race "./internal/cronexpr/... ./internal/triggers/... ./internal/httpdebug/... ./internal/app/... ./internal/tracing/... ./internal/httpapi/... ./internal/interactions/... ./internal/memorytrace/... ./internal/outputcheck/... ./internal/headless/... ./internal/inprocess/... ./internal/logging/... ./internal/privatefile/..."` → exit 0 (gofmt, vet, test, race, diff-check all 0; 13 packages ok) at `d544020b`.
 - Baseline before the audit: `audit_findings/v2/00_baseline.md`.
 - **Round-3 fixes:** `go test -race -count=1` per step over the affected packages, plus the race gate after Step 16 (`2460201f`); see `tmp/AT-001/executor_handoff_20.md` to `_27.md`.
-- Pending: VERIFICATION_AUDIT round 4.
+- **Round-5 fixes:** `go test -race -count=1` over `./internal/httpdebug/...`, `./internal/inprocess/...`, `./internal/cronexpr/...`, and the race gate (`verify-go.sh --race`, the same 13 packages) exit 0 at `4ab182b9`; see `tmp/AT-001/executor_handoff_29.md` and `_31.md`.
+- Pending: VERIFICATION_AUDIT round 5.
 
 ## 6. Cross-Phase Seams & Phase 15 Handoff Notes
 - The AF-1-8/AF-1-22 fixes live in the `httpapi` caller (`interaction_state.go`, `registry.go`), outside the 14 packages, because the cause is the broker's notify-outside-lock contract.
