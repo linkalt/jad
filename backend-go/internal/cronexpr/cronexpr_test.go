@@ -150,6 +150,36 @@ func TestNextEveryMinuteAcrossSpringForward(t *testing.T) {
 	}
 }
 
+// A schedule whose hour is * matches by absolute time, so the repeated hour of a fall-back
+// does not silence it, while a restricted hour fires once (TestNextAcrossTimeZoneTransitions).
+func TestNextEveryHourFiresThroughFallBack(t *testing.T) {
+	newYork := loadZone(t, "America/New_York")
+	for _, test := range []struct {
+		expression string
+		after      time.Time
+		want       []string
+	}{
+		{"0 * * * *", time.Date(2026, 11, 1, 0, 30, 0, 0, newYork),
+			[]string{"2026-11-01T01:00:00-04:00", "2026-11-01T01:00:00-05:00", "2026-11-01T02:00:00-05:00"}},
+		{"*/30 * * * *", time.Date(2026, 11, 1, 0, 45, 0, 0, newYork),
+			[]string{"2026-11-01T01:00:00-04:00", "2026-11-01T01:30:00-04:00", "2026-11-01T01:00:00-05:00", "2026-11-01T01:30:00-05:00"}},
+		{"@hourly", time.Date(2026, 11, 1, 0, 30, 0, 0, newYork),
+			[]string{"2026-11-01T01:00:00-04:00", "2026-11-01T01:00:00-05:00", "2026-11-01T02:00:00-05:00"}},
+	} {
+		schedule, err := Parse(test.expression)
+		if err != nil {
+			t.Fatalf("%s: %v", test.expression, err)
+		}
+		got := test.after
+		for _, want := range test.want {
+			got = nextWithin(t, schedule, got)
+			if got.Format(time.RFC3339) != want {
+				t.Fatalf("%s: next = %s, want %s", test.expression, got.Format(time.RFC3339), want)
+			}
+		}
+	}
+}
+
 func TestNextWithHalfHourOffsets(t *testing.T) {
 	kolkata := loadZone(t, "Asia/Kolkata")
 	schedule, err := Parse("0 * * * *")

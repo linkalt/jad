@@ -18,6 +18,9 @@ type Schedule struct {
 	minute, hour, dom, month, dow uint64
 	// domAny and dowAny are true when the field was *, which matters for the OR rule.
 	domAny, dowAny bool
+	// hourAny is true when the hour field was *: such a schedule matches by absolute time
+	// and keeps firing through the hour repeated when the clocks go back.
+	hourAny bool
 }
 
 var macros = map[string]string{
@@ -56,7 +59,7 @@ func Parse(expression string) (*Schedule, error) {
 	if sets[4]&(1<<7) != 0 {
 		sets[4] = (sets[4] | 1) &^ (1 << 7)
 	}
-	return &Schedule{minute: sets[0], hour: sets[1], dom: sets[2], month: sets[3], dow: sets[4], domAny: parts[2] == "*", dowAny: parts[4] == "*"}, nil
+	return &Schedule{minute: sets[0], hour: sets[1], dom: sets[2], month: sets[3], dow: sets[4], domAny: parts[2] == "*", dowAny: parts[4] == "*", hourAny: parts[1] == "*"}, nil
 }
 
 func parseField(text string, f field) (uint64, error) {
@@ -129,9 +132,10 @@ const maxSearchYears = 5
 // Next is the first time after after, in after's location, that the schedule matches, with
 // seconds zero; the zero time when none lies within five years. Fields are matched against
 // the wall clock of after's location, and the result is always later than after. A wall
-// time that does not exist (the hour skipped when the clocks go forward) is skipped, and a
-// wall time that happens twice (the hour repeated when they go back) matches once, at its
-// first occurrence.
+// time that does not exist (the hour skipped when the clocks go forward) is skipped. When
+// the hour field is restricted, a wall time that happens twice (the hour repeated when the
+// clocks go back) matches once, at its first occurrence; a schedule whose hour is * matches
+// by absolute time and keeps firing through the repeated hour.
 func (s *Schedule) Next(after time.Time) time.Time {
 	location := after.Location()
 	t := after.Truncate(time.Minute).Add(time.Minute)
@@ -149,7 +153,7 @@ func (s *Schedule) Next(after time.Time) time.Time {
 			t = forward(t, time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, location))
 			continue
 		}
-		if s.minute&(1<<uint(t.Minute())) == 0 || repeatedWallTime(t) {
+		if s.minute&(1<<uint(t.Minute())) == 0 || (!s.hourAny && repeatedWallTime(t)) {
 			t = t.Add(time.Minute)
 			continue
 		}
@@ -170,8 +174,8 @@ func forward(t, candidate time.Time) time.Time {
 }
 
 // repeatedWallTime reports whether t reads the same on the wall clock as an earlier instant:
-// the second pass through the hour repeated when the clocks go back. Next skips it, so a
-// time that happens twice fires once.
+// the second pass through the hour repeated when the clocks go back. Next skips it for a
+// schedule with a restricted hour, so a time that happens twice fires once.
 func repeatedWallTime(t time.Time) bool {
 	_, offset := t.Zone()
 	_, before := t.Add(-24 * time.Hour).Zone()
