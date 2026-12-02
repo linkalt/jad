@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -329,8 +330,10 @@ func signalExecReaperDescendants(child int, group bool, signal syscall.Signal) {
 // execReaperRereads bounds how many passes execReaperDescendantsFrom makes after the first. A
 // descendant a pass missed because its parent exited between two reads was reparented to its
 // nearest living ancestor that is a subreaper: the reaper, or a descendant the pass had
-// already reached. Either way it stays reachable from the reaper, so the next pass finds it.
-// The bound keeps a program that orphans children without end from holding the reaper's
+// already reached. Either way it stays reachable from the reaper. When the adopter, or a
+// process on the path to it, exits during a pass, that pass reaches a different set of
+// processes than the one before, which forces a further pass within the bound. The bound
+// keeps a program that orphans children without end from holding the reaper's
 // select loop, whose force signal and kill poll must still be served; the kill poll walks
 // again every execReaperKillPoll.
 const execReaperRereads = 4
@@ -347,13 +350,15 @@ func execReaperDescendants() []int {
 }
 
 // execReaperDescendantsFrom lists self's descendants by children, each once: a pass from self,
-// then up to execReaperRereads more, until one lists nothing new. Every pass reads the
-// children of each process reachable from self once, those listed by an earlier pass
-// included, so a process adopted by a descendant that was already listed is found too.
+// then up to execReaperRereads more, until one lists nothing new and reaches the same
+// processes as the pass before. Every pass reads the children of each process reachable from
+// self once, those listed by an earlier pass included, so a process adopted by a descendant
+// that was already listed is found too. A pass that reaches a different set of processes saw
+// an exit that may have reparented a process it did not list, so it is not a stable one.
 func execReaperDescendantsFrom(self int, children func(int) ([]int, bool)) []int {
 	var descendants []int
 	listed := map[int]bool{self: true}
-	pass := func() {
+	pass := func() map[int]bool {
 		visited := map[int]bool{self: true}
 		pending := []int{self}
 		for len(pending) > 0 {
@@ -371,14 +376,16 @@ func execReaperDescendantsFrom(self int, children func(int) ([]int, bool)) []int
 				}
 			}
 		}
+		return visited
 	}
-	pass()
+	previous := pass()
 	for range execReaperRereads {
 		found := len(descendants)
-		pass()
-		if len(descendants) == found {
+		visited := pass()
+		if len(descendants) == found && maps.Equal(visited, previous) {
 			break
 		}
+		previous = visited
 	}
 	return descendants
 }

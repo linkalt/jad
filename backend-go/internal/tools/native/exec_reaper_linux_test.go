@@ -287,7 +287,100 @@ func TestExecReaperDescendantsBySnapshotsFindAnOrphanAdoptedByANestedSubreaper(t
 		t.Fatalf("descendants %v, want %v", got, want)
 	}
 	if taken != 3 {
-		t.Fatalf("%d snapshots, want 3: a walk, a pass that finds the child, one that finds none", taken)
+		t.Fatalf("%d snapshots, want 3: a first pass, a pass that finds the child, a pass that finds none", taken)
+	}
+}
+
+// A subreaper adopts a grandchild when its parent exits, and a process on the path to that
+// subreaper can exit during a pass too: the pass then reaches fewer processes and lists
+// nothing new, though the grandchild is adopted and unlisted. A pass that reaches a different
+// set of processes than the one before does not end the walk.
+func TestExecReaperDescendantsKeepsWalkingWhileTheReachedSetChanges(t *testing.T) {
+	const self, b, a, subreaper, parent, child = 1, 2, 3, 4, 5, 6
+	reads := map[int]int{}
+	children := func(pid int) ([]int, bool) {
+		reads[pid]++
+		switch pid {
+		case self:
+			return []int{b}, true
+		case b:
+			if reads[b] <= 2 {
+				return []int{a}, true
+			}
+			return []int{subreaper}, true // a has exited; b was reparented to the subreaper
+		case a:
+			if reads[a] == 1 {
+				return []int{subreaper}, true
+			}
+			return nil, true // a exits during the second pass, before its children are read
+		case subreaper:
+			if reads[subreaper] == 1 {
+				return []int{parent}, true
+			}
+			return []int{child}, true // the parent has exited; the subreaper adopted its child
+		}
+		return nil, true
+	}
+	got := execReaperDescendantsFrom(self, children)
+	if want := []int{b, a, subreaper, parent, child}; !slices.Equal(got, want) {
+		t.Fatalf("descendants %v, want %v", got, want)
+	}
+	if want := map[int]int{self: 4, b: 4, a: 2, subreaper: 3, parent: 1, child: 2}; !maps.Equal(reads, want) {
+		t.Fatalf("reads %v, want %v: a pass that reaches fewer processes lists nothing new but is not stable", reads, want)
+	}
+}
+
+// A child of the reaper that exits after the reaper's read of its children yields none on the
+// second pass: that pass reaches fewer processes and lists nothing new, and the process the
+// child's exit reparented to the reaper shows only on the third pass.
+func TestExecReaperDescendantsKeepsWalkingAfterAPassReachesFewer(t *testing.T) {
+	const self, subreaper, parent, orphan = 1, 2, 3, 4
+	reads := map[int]int{}
+	children := func(pid int) ([]int, bool) {
+		reads[pid]++
+		switch pid {
+		case self:
+			if reads[self] <= 2 {
+				return []int{subreaper}, true
+			}
+			return []int{subreaper, orphan}, true
+		case subreaper:
+			if reads[subreaper] == 1 {
+				return []int{parent}, true
+			}
+			return nil, true // the subreaper's child has exited
+		}
+		return nil, true
+	}
+	got := execReaperDescendantsFrom(self, children)
+	if want := []int{subreaper, parent, orphan}; !slices.Equal(got, want) {
+		t.Fatalf("descendants %v, want %v", got, want)
+	}
+	if want := map[int]int{self: 4, subreaper: 4, parent: 1, orphan: 2}; !maps.Equal(reads, want) {
+		t.Fatalf("reads %v, want %v: four passes, the second reaching fewer processes than the first", reads, want)
+	}
+}
+
+// Without children lists, a pass that reaches fewer processes than the one before does not
+// end the walk either, and each pass takes its own snapshot.
+func TestExecReaperDescendantsBySnapshotsKeepWalkingAfterAPassReachesFewer(t *testing.T) {
+	const self, subreaper, parent, orphan = 1, 2, 3, 4
+	snapshots := []map[int][]int{
+		{self: {subreaper}, subreaper: {parent}},
+		{self: {subreaper}},
+		{self: {subreaper, orphan}},
+	}
+	taken := 0
+	snapshot := func() map[int][]int {
+		taken++
+		return snapshots[min(taken, len(snapshots))-1]
+	}
+	got := execReaperDescendantsFrom(self, procChildrenFromSnapshots(self, snapshot))
+	if want := []int{subreaper, parent, orphan}; !slices.Equal(got, want) {
+		t.Fatalf("descendants %v, want %v", got, want)
+	}
+	if taken != 4 {
+		t.Fatalf("%d snapshots, want 4: a first pass, a pass that reaches fewer, a pass that finds the orphan, a pass that finds none", taken)
 	}
 }
 
