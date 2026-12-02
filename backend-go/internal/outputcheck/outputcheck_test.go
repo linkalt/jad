@@ -76,3 +76,15 @@ func TestDescribeIssuesBoundsFiveLinesAndTwoHundredBytesSingleLineUTF8(t *testin
 		t.Fatalf("described = %q, want truncated ellipsis", described)
 	}
 }
+
+func TestJSONTextFencedJSONWithFenceInsideString(t *testing.T) {
+	v := mustCompileOutputValidator(t, `{"type":"object","properties":{"note":{"type":"string"}},"required":["note"]}`)
+	verdict := Check(v, "```json\n{\"note\": \"use ``` to fence\"}\n```")
+	if !verdict.Valid || string(verdict.Value) != "{\"note\":\"use ``` to fence\"}" {
+		t.Fatalf("verdict = %+v", verdict)
+	}
+	two := "```json\n{\"note\":\"a\"}\n```\n```json\n{\"note\":\"b\"}\n```"
+	if got := JSONText(two); got != strings.TrimSpace(two) {
+		t.Fatalf("multiple blocks were unwrapped: %q", got)
+	}
+}

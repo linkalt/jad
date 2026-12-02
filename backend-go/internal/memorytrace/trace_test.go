@@ -2,6 +2,8 @@ package memorytrace
 
 import (
 	"encoding/json"
+	"io"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -92,5 +94,28 @@ func TestFromEnvironmentUsesSafeSamplingInterval(t *testing.T) {
 	trace = FromEnvironment()
 	if want := New(Options{}).options.SampleInterval; trace.options.SampleInterval != want {
 		t.Fatalf("unsafe interval was not replaced by default: got %v, want %v", trace.options.SampleInterval, want)
+	}
+}
+
+func TestDefaultSinkWritesToStderrNotStdout(t *testing.T) {
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldOut, oldErr := os.Stdout, os.Stderr
+	os.Stdout, os.Stderr = stdoutW, stderrW
+	trace := New(Options{Enabled: true, SampleInterval: time.Hour, ReadMemory: func() Snapshot { return Snapshot{} }})
+	trace.BeginRun().Stop()
+	os.Stdout, os.Stderr = oldOut, oldErr
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
+	outBytes, _ := io.ReadAll(stdoutR)
+	errBytes, _ := io.ReadAll(stderrR)
+	if len(outBytes) != 0 || !strings.Contains(string(errBytes), tracePrefix) {
+		t.Fatalf("stdout = %q, stderr = %q", outBytes, errBytes)
 	}
 }

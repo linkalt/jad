@@ -91,7 +91,7 @@ func New(options Options) *Trace {
 		options.ReadMemory = processMemory
 	}
 	if options.WriteLine == nil {
-		options.WriteLine = func(line string) { _, _ = fmt.Println(line) }
+		options.WriteLine = func(line string) { _, _ = fmt.Fprintln(os.Stderr, line) }
 	}
 	if options.Now == nil {
 		options.Now = time.Now

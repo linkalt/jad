@@ -57,13 +57,19 @@ func JSONText(text string) string {
 	}
 	inner := trimmed[3 : len(trimmed)-3]
 	newline := strings.IndexByte(inner, '\n')
-	if newline < 0 || strings.Contains(inner, "```") {
+	if newline < 0 {
 		return trimmed
 	}
 	if language := strings.TrimSpace(inner[:newline]); language != "" && !strings.EqualFold(language, "json") {
 		return trimmed
 	}
-	return strings.TrimSpace(inner[newline+1:])
+	body := strings.TrimSpace(inner[newline+1:])
+	// A fence marker inside the body is accepted only when the body is itself
+	// valid JSON (the marker sits in a string); several blocks are not JSON.
+	if strings.Contains(body, "```") && !json.Valid([]byte(body)) {
+		return trimmed
+	}
+	return body
 }
 
 // DescribeIssues names at most MaxReportedIssues mismatches, each cut to MaxReportedIssueBytes.
