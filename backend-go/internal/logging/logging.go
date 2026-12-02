@@ -74,9 +74,18 @@ func New(settings Settings, stderr io.Writer) (*slog.Logger, io.Closer, error) {
 			return nil, nil, fmt.Errorf("open log file: %w", err)
 		}
 		// OpenFile applies the mode only when it creates the file; an existing log keeps its old mode.
-		if err := file.Chmod(0o600); err != nil {
+		// Only a regular file is tightened: the mode of a character device such as /dev/stderr or
+		// of a FIFO is not ours to change.
+		info, err := file.Stat()
+		if err != nil {
 			file.Close()
-			return nil, nil, fmt.Errorf("set log file mode: %w", err)
+			return nil, nil, fmt.Errorf("stat log file: %w", err)
+		}
+		if info.Mode().IsRegular() {
+			if err := file.Chmod(0o600); err != nil {
+				file.Close()
+				return nil, nil, fmt.Errorf("set log file mode: %w", err)
+			}
 		}
 		output, closer = file, file
 	}

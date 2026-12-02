@@ -89,6 +89,14 @@ func (t *Transport) RoundTrip(request *http.Request) (*http.Response, error) {
 		_ = reader.Close()
 		return nil, w.err
 	}
+	// The status is out, so the caller owns the handler now. A caller that cancels the
+	// request and never closes the body would leave a handler blocked in a pipe write
+	// for good: the cancel closes the write side, which unblocks the handler and gives a
+	// reader the context error, as net/http does. Close stops this hook.
+	stop := context.AfterFunc(request.Context(), func() {
+		cancel()
+		_ = writer.CloseWithError(request.Context().Err())
+	})
 	return &http.Response{
 		Status:        fmt.Sprintf("%d %s", w.status, http.StatusText(w.status)),
 		StatusCode:    w.status,
@@ -96,7 +104,7 @@ func (t *Transport) RoundTrip(request *http.Request) (*http.Response, error) {
 		ProtoMajor:    1,
 		ProtoMinor:    1,
 		Header:        w.sent,
-		Body:          &body{reader: reader, cancel: cancel},
+		Body:          &body{reader: reader, cancel: cancel, stop: stop},
 		ContentLength: -1,
 		Request:       request,
 	}, nil
@@ -106,13 +114,16 @@ func (t *Transport) RoundTrip(request *http.Request) (*http.Response, error) {
 type body struct {
 	reader *io.PipeReader
 	cancel context.CancelFunc
-	once   sync.Once
+	// stop ends the hook that closes the pipe when the request context ends.
+	stop func() bool
+	once sync.Once
 }
 
 func (b *body) Read(p []byte) (int, error) { return b.reader.Read(p) }
 
 func (b *body) Close() error {
 	b.once.Do(func() {
+		b.stop()
 		b.cancel()
 		_ = b.reader.Close()
 	})

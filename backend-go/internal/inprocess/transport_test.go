@@ -205,3 +205,60 @@ func (s recordSink) Handle(_ context.Context, record slog.Record) error {
 }
 func (s recordSink) WithAttrs([]slog.Attr) slog.Handler { return s }
 func (s recordSink) WithGroup(string) slog.Handler      { return s }
+
+// A caller that cancels the request after the status and never closes the body must not
+// leave the handler blocked in a write: the write fails, and a read gets the cancel.
+func TestTransportCancelAfterTheStatusUnblocksAHandlerBlockedInWrite(t *testing.T) {
+	wrote := make(chan error, 1)
+	transport := &Transport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		_, err := io.WriteString(w, "never read")
+		wrote <- err
+	})}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://model.invalid/", nil)
+	response, err := transport.RoundTrip(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	select {
+	case err := <-wrote:
+		if err == nil {
+			t.Fatal("the blocked write succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler stayed blocked in its write after the cancel")
+	}
+	if _, err := response.Body.Read(make([]byte, 8)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("read after the cancel = %v, want context.Canceled", err)
+	}
+	if err := response.Body.Close(); err != nil {
+		t.Fatalf("close after the cancel = %v", err)
+	}
+}
+
+// A normal read to the end and Close, in any number, still work and leave the hook stopped.
+func TestTransportBodyReadsToTheEndAndClosesTwice(t *testing.T) {
+	transport := &Transport{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "body")
+	})}
+	ctx, cancel := context.WithCancel(context.Background())
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://model.invalid/", nil)
+	response, err := transport.RoundTrip(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := io.ReadAll(response.Body); err != nil || string(data) != "body" {
+		t.Fatalf("body = %q %v", data, err)
+	}
+	if err := response.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	if err := response.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
