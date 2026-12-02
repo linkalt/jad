@@ -389,8 +389,18 @@ type fileLogger struct {
 	nextID         int64
 	queue          []fileWrite
 	writing        bool
-	pending        sync.WaitGroup
-	log            *slog.Logger
+	// pending counts queued records not yet written or failed. Nothing in production
+	// waits on it (the logger has no Close); tests use it as a flush barrier.
+	pending sync.WaitGroup
+	log     *slog.Logger
+	// maxQueued caps queue: a record beyond it is dropped, never blocking the request.
+	// dropped counts the records lost since the queue last drained and overflowed marks
+	// the episode as warned, so one stalled disk does not warn per record. Guarded by mu.
+	maxQueued  int
+	dropped    int
+	overflowed bool
+	// writeFile is os.WriteFile; a test replaces it to stall the writer goroutine.
+	writeFile func(name string, data []byte, perm os.FileMode) error
 
 	// Pruning state, guarded by mu. trackedBytes is the bytes believed to be in the
 	// directory: exact after every prune scan, then grown by what this logger writes.
@@ -411,6 +421,11 @@ type fileLogger struct {
 // defaultPruneInterval is how often a write also rescans the directory, so files that
 // another process added there are counted. There is no timer: an idle logger does nothing.
 const defaultPruneInterval = 30 * time.Second
+
+// defaultMaxQueuedWrites bounds the record queue behind the writer goroutine. Debug
+// logging is best effort: when the disk stalls and the queue is full, new records are
+// dropped (and counted) instead of growing memory without bound.
+const defaultMaxQueuedWrites = 4096
 
 // sharedLoggers holds the one fileLogger of each debug directory in this process, so
 // transports on one directory (a primary and its fallbacks, a runner per fingerprint)
@@ -470,6 +485,8 @@ func newFileLogger(directory string, maxTotalBytes int64, logger *slog.Logger) *
 		activeFiles:   map[string]int{},
 		now:           time.Now,
 		pruneInterval: defaultPruneInterval,
+		maxQueued:     defaultMaxQueuedWrites,
+		writeFile:     os.WriteFile,
 	}
 }
 
@@ -662,6 +679,16 @@ func (l *fileLogger) enqueue(name string, record map[string]any) {
 	}
 	data = append(data, '\n')
 	l.mu.Lock()
+	if len(l.queue) >= l.maxQueued {
+		l.dropped++
+		warn := !l.overflowed
+		l.overflowed = true
+		l.mu.Unlock()
+		if warn {
+			l.log.Warn("HTTP debug write queue is full; dropping records until it drains", slog.String("directory", l.directory), slog.Int("queued", l.maxQueued))
+		}
+		return
+	}
 	l.pending.Add(1)
 	l.queue = append(l.queue, fileWrite{name: name, data: data})
 	if !l.writing {
@@ -676,7 +703,13 @@ func (l *fileLogger) writeQueue() {
 		l.mu.Lock()
 		if len(l.queue) == 0 {
 			l.writing = false
+			dropped := l.dropped
+			l.dropped = 0
+			l.overflowed = false
 			l.mu.Unlock()
+			if dropped > 0 {
+				l.log.Warn("HTTP debug records were dropped while the write queue was full", slog.String("directory", l.directory), slog.Int("dropped", dropped))
+			}
 			return
 		}
 		entry := l.queue[0]
@@ -692,7 +725,7 @@ func (l *fileLogger) writeQueue() {
 				previous = info.Size()
 			}
 		}
-		err := os.WriteFile(path, entry.data, 0o600)
+		err := l.writeFile(path, entry.data, 0o600)
 		if err != nil {
 			l.log.Warn("unable to write HTTP debug file", slog.String("path", path), slog.Any("error", err))
 		} else {
