@@ -239,6 +239,39 @@ func TestNextWithHalfHourOffsets(t *testing.T) {
 	}
 }
 
+// Pacific/Chatham goes forward at 02:45 +12:45 to 03:45 +13:45 (2026-09-27, 14:00 UTC), so
+// the skipped wall time ends in the middle of hour 3. The minutes of hour 3 that exist
+// (03:45 to 03:59) must not be skipped, while a wall time inside the gap is.
+func TestNextAfterAGapThatEndsInsideAnHour(t *testing.T) {
+	chatham := loadZone(t, "Pacific/Chatham")
+	after := time.Date(2026, 9, 26, 13, 15, 0, 0, time.UTC).In(chatham) // 02:00 +12:45
+	for _, test := range []struct {
+		expression, want string
+		offset           int
+	}{
+		{"50 3 * * *", "2026-09-27T03:50:00+13:45", 13*3600 + 45*60},
+		{"45 3 * * *", "2026-09-27T03:45:00+13:45", 13*3600 + 45*60},
+		// 03:30 is in the gap; the next one is the following day.
+		{"30 3 * * *", "2026-09-28T03:30:00+13:45", 13*3600 + 45*60},
+	} {
+		schedule, err := Parse(test.expression)
+		if err != nil {
+			t.Fatalf("%s: %v", test.expression, err)
+		}
+		want, err := time.Parse(time.RFC3339, test.want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := nextWithin(t, schedule, after)
+		if !got.Equal(want) {
+			t.Errorf("%s after %v = %s, want %s", test.expression, after, got.Format(time.RFC3339), test.want)
+		}
+		if _, offset := got.Zone(); offset != test.offset {
+			t.Errorf("%s: offset = %d, want %d", test.expression, offset, test.offset)
+		}
+	}
+}
+
 func TestParseFieldStepDoesNotOverflow(t *testing.T) {
 	minute := field{"minute", 0, 59}
 	huge := strconv.Itoa(math.MaxInt)

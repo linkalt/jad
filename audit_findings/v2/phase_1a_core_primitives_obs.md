@@ -21,7 +21,10 @@ After the first fix plan the user said: "fix with non blocking/ low priority fin
 - **VERIFICATION_AUDIT round 4** over `d56b90a1..999c3399`: **3/3 PASS** (deepseek, opus, sol); neon stayed dropped. Non-blocking notes became the AF-5 ledger below.
 - **AF-5 ledger (fixes):** AF-5-1 and AF-5-2 `7bdad12d` (httpdebug logs `io.ErrShortWrite` on a short body write; prune test with a non-zero cap that changes during the scan); AF-5-3 and AF-5-4 `4ab182b9` (inprocess `body.Close` guards a nil stop; the cronexpr `firstPass` comment states its single-transition limit); AF-5-5..8 this docs commit (report citations and placeholders, header SHAs, DECISIONS record of the endpoint redaction).
 - **AF-5 not fixed:** AF-5-9 REJECT (`pruneMu` is held across one `os.Remove` on purpose, D23); AF-5-10 DEFER (no seam to hit the locked remove window; AF-5-2 covers the ordering); AF-5-11 REJECT (the cancel wins once the status was sent, D20); AF-5-12 REJECT (the endpoint path is kept on purpose, D25). Reasons are in `decider_plan_5.md`.
-- **Status of this phase:** fixes committed through `4ab182b9`; pending VERIFICATION_AUDIT round 5 (last allowed) over `d56b90a1..<docs head>`.
+- **VERIFICATION_AUDIT round 5** over `d56b90a1..ba3d3cd3` (sol and opus only, D31): **1/2 PASS** (opus PASS with two notes, sol FAIL on one Medium). Reports: `tmp/AT-001/audit_r7_sol.md`, `tmp/AT-001/audit_r7_opus.md`; triage `tmp/AT-001/decider_audit_8.md`; plan `tmp/AT-001/decider_plan_6.md` (the round cap was lifted by the user, D34).
+- **AF-7 ledger (fixes, this commit):** AF-7-1 FIX (cron `forward` stops at a clock change that jumps forward when the candidate lies past it, so the minutes after a gap that ends inside an hour, as in Pacific/Chatham, are not skipped; test `TestNextAfterAGapThatEndsInsideAnHour`); AF-7-2 FIX (a test comment said "smaller" for a 100 to 250 cap change); AF-7-3 FIX (DECISIONS endpoint sentence says `(unparseable)` when the endpoint cannot be parsed with a host).
+- **AF-7 not fixed:** AF-7-4 REJECT (the first `lastPrune`-zero assertion still catches a stale scan that overwrites the rescan request, which is its purpose, D28).
+- **Status of this phase:** fixes committed through the AF-7 commit; pending VERIFICATION_AUDIT round 6 (the extra round of D34) over `d56b90a1..<new head>`.
 
 ## 1. State, Lock & Boundary Map (observed)
 - Interactions: `Broker.mu` protects the single slot, its timer and the per-run Seq; `notify` runs outside `b.mu` (#16), which is why delayed events can arrive out of order at the consumer (AF-1-8, AF-1-22).
@@ -75,7 +78,8 @@ After the first fix plan the user said: "fix with non blocking/ low priority fin
 - Baseline before the audit: `audit_findings/v2/00_baseline.md`.
 - **Round-3 fixes:** `go test -race -count=1` per step over the affected packages, plus the race gate after Step 16 (`2460201f`); see `tmp/AT-001/executor_handoff_20.md` to `_27.md`.
 - **Round-5 fixes:** `go test -race -count=1` over `./internal/httpdebug/...`, `./internal/inprocess/...`, `./internal/cronexpr/...`, and the race gate (`verify-go.sh --race`, the same 13 packages) exit 0 at `4ab182b9`; see `tmp/AT-001/executor_handoff_29.md` and `_31.md`.
-- Pending: VERIFICATION_AUDIT round 5.
+- **Round-7 fixes (AF-7):** `go test -race -count=1` over `./internal/cronexpr/...` and `./internal/httpdebug/...`, then the race gate (`verify-go.sh --race`) over the touched packages; see `tmp/AT-001/executor_handoff_34.md`.
+- Pending: VERIFICATION_AUDIT round 6.
 
 ## 6. Cross-Phase Seams & Phase 15 Handoff Notes
 - The AF-1-8/AF-1-22 fixes live in the `httpapi` caller (`interaction_state.go`, `registry.go`), outside the 14 packages, because the cause is the broker's notify-outside-lock contract.

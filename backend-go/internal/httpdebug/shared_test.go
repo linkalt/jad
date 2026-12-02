@@ -358,7 +358,7 @@ func TestPruneStopsAndKeepsTheRescanRequestWhenTheCapChangesDuringTheScan(t *tes
 	}
 }
 
-// A cap change to a smaller non-zero value during the scan keeps the old scan from
+// A cap change to a larger non-zero value during the scan keeps the old scan from
 // removing anything, and the next prune applies the new cap to the directory.
 func TestPruneAppliesTheNewNonZeroCapOnTheRescanAfterAChangeDuringTheScan(t *testing.T) {
 	directory := t.TempDir()

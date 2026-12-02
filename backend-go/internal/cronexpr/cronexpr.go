@@ -168,11 +168,19 @@ func (s *Schedule) Next(after time.Time) time.Time {
 // absolute time, so Next always advances and never skips a minute that exists. When the
 // candidate wall time happens twice (the clocks went back), time.Date may return either
 // pass; forward returns the first one, so a restricted hour still fires at its first pass
-// instead of having only the suppressed second pass left.
+// instead of having only the suppressed second pass left. When the clocks go forward and the
+// candidate lies past that change, forward stops at the change itself: a candidate in the
+// skipped wall time is normalized to an instant after it, and the minutes between the
+// change and that instant (a gap that does not end on the hour, as in Pacific/Chatham)
+// exist and must still be seen. Next re-checks from there, so the extra step never changes
+// the result. Like firstPass, this looks at one offset change after t.
 func forward(t, candidate time.Time) time.Time {
 	if candidate.After(t) {
 		if first, ok := firstPass(candidate); ok && first.After(t) {
 			return first
+		}
+		if _, change := t.ZoneBounds(); !change.IsZero() && change.Before(candidate) && zoneOffset(change) > zoneOffset(t) {
+			return change
 		}
 		return candidate
 	}
@@ -210,4 +218,10 @@ func (s *Schedule) dayMatches(t time.Time) bool {
 		return dom && dow
 	}
 	return dom || dow
+}
+
+// zoneOffset returns the UTC offset in seconds that applies at t.
+func zoneOffset(t time.Time) int {
+	_, seconds := t.Zone()
+	return seconds
 }
