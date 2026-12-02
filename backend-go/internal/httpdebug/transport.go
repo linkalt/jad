@@ -31,6 +31,8 @@ var (
 	debugFilePattern       = regexp.MustCompile(`^(?:request|response)([0-9]+)$`)
 	debugAnyFilePattern    = regexp.MustCompile(`^(?:request|response)([0-9]+)(?:\.body)?$`)
 	sensitiveQueryPattern  = regexp.MustCompile(`(?i)(?:key|token|secret|signature|sig|password|passwd|auth|credential)`)
+	// urlValuedHeaders hold a URL that can carry userinfo or credential query values.
+	urlValuedHeaders = map[string]bool{"location": true, "content-location": true, "referer": true}
 )
 
 // Settings controls opt-in HTTP diagnostics. Body capture is bounded before
@@ -49,7 +51,8 @@ type Settings struct {
 	// oldest files beyond it are removed when logging starts, whenever the files written
 	// since push the total over it, and on a periodic rescan that also catches another
 	// process writing to the same directory. A body file still being written is never
-	// removed; it is pruned once it is closed. 0 keeps everything.
+	// removed; it is pruned once it is closed. 0 keeps everything. Transports of one
+	// process on one directory share a logger; the latest value given applies.
 	MaxTotalBytes int64
 }
 
@@ -65,7 +68,7 @@ func NewTransport(directory string, settings Settings, next http.RoundTripper) h
 	return &Transport{
 		next:     next,
 		settings: settings,
-		logger:   newFileLogger(directory, settings.MaxTotalBytes, logging.Or(settings.Logger)),
+		logger:   sharedFileLogger(directory, settings.MaxTotalBytes, logging.Or(settings.Logger)),
 	}
 }
 
@@ -137,7 +140,12 @@ func (t *Transport) RoundTrip(request *http.Request) (*http.Response, error) {
 		maxBytes: t.settings.MaxBodyBytes,
 		file:     t.logger.createBodyFile(name),
 	}
-	responseRecord["body_file"] = name + bodyFileSuffix
+	if capture.file != nil {
+		responseRecord["body_file"] = name + bodyFileSuffix
+	} else {
+		// the body passes through untouched, but no file holds it
+		responseRecord["body_capture_failed"] = true
+	}
 	t.logger.enqueue(name, responseRecord)
 	response.Body = capture
 	return response, nil
@@ -153,9 +161,12 @@ func (t *Transport) recordRequestBody(record map[string]any, requestID int64, re
 		return
 	}
 	name := "request" + strconv.FormatInt(requestID, 10)
-	if t.logger.writeBodyFile(name, data) {
-		record["body_file"] = name + bodyFileSuffix
+	if !t.logger.writeBodyFile(name, data) {
+		// nothing was stored: no file is named and no bytes are counted
+		record["body_capture_failed"] = true
+		return
 	}
+	record["body_file"] = name + bodyFileSuffix
 	record["body_bytes"] = len(data)
 	record["body_truncated"] = truncated
 }
@@ -190,9 +201,27 @@ func requestHeaders(headers http.Header) map[string]string {
 			result[key] = redactedValue
 			continue
 		}
+		if urlValuedHeaders[key] {
+			masked := make([]string, len(values))
+			for index, value := range values {
+				masked[index] = redactURLValue(value)
+			}
+			result[key] = strings.Join(masked, ", ")
+			continue
+		}
 		result[key] = strings.Join(values, ", ")
 	}
 	return result
+}
+
+// redactURLValue masks a header value that holds a URL like redactURL does. A value that
+// does not parse as a URL is replaced whole: it is not known what it carries.
+func redactURLValue(value string) string {
+	parsed, err := url.Parse(strings.TrimSpace(value))
+	if err != nil {
+		return redactedValue
+	}
+	return redactURL(parsed)
 }
 
 func responseHeaders(headers http.Header) map[string]string {
@@ -265,6 +294,7 @@ type responseBodyCapture struct {
 	mu       sync.Mutex
 	file     *os.File
 	written  int64
+	failed   bool // a body file write failed: the file holds only the first written bytes
 	finished bool
 }
 
@@ -290,18 +320,25 @@ func (c *responseBodyCapture) capture(chunk []byte) {
 	if c.finished {
 		return
 	}
+	if c.file == nil {
+		// no body file (never created, or lost to a write error): nothing is captured, so
+		// nothing is counted; the response passes through and finish records it
+		return
+	}
 	remaining := c.maxBytes - c.written
 	if remaining > 0 {
 		if int64(len(chunk)) > remaining {
 			chunk = chunk[:remaining]
 		}
-		if c.file != nil {
-			if _, err := c.file.Write(chunk); err != nil {
-				c.logger.log.Warn("unable to write HTTP debug body", slog.String("record", c.fileName), slog.Any("error", err))
-				c.closeFileLocked()
-			}
+		n, err := c.file.Write(chunk)
+		c.written += int64(n)
+		if err != nil || n < len(chunk) {
+			c.logger.log.Warn("unable to write HTTP debug body", slog.String("record", c.fileName), slog.Any("error", err))
+			c.record["body_capture_failed"] = true
+			c.failed = true
+			c.closeFileLocked()
+			return
 		}
-		c.written += int64(len(chunk))
 	}
 	if c.written >= c.maxBytes {
 		c.finishLocked(true)
@@ -329,7 +366,7 @@ func (c *responseBodyCapture) finishLocked(truncated bool) {
 	if c.finished {
 		return
 	}
-	if c.written >= c.maxBytes {
+	if c.written >= c.maxBytes || c.failed {
 		truncated = true
 	}
 	c.closeFileLocked()
@@ -346,9 +383,9 @@ type fileWrite struct {
 
 type fileLogger struct {
 	directory      string
-	maxTotalBytes  int64
 	initializeOnce sync.Once
 	mu             sync.Mutex
+	maxTotalBytes  int64 // guarded by mu: a later transport on the directory can change it
 	nextID         int64
 	queue          []fileWrite
 	writing        bool
@@ -374,6 +411,55 @@ type fileLogger struct {
 // defaultPruneInterval is how often a write also rescans the directory, so files that
 // another process added there are counted. There is no timer: an idle logger does nothing.
 const defaultPruneInterval = 30 * time.Second
+
+// sharedLoggers holds the one fileLogger of each debug directory in this process, so
+// transports on one directory (a primary and its fallbacks, a runner per fingerprint)
+// share the id counter, the open-file registry, the queue and the pruning instead of
+// reusing ids and pruning each other's open body files. Another process on the same
+// directory is not covered: it converges through the periodic rescan.
+var (
+	sharedLoggersMu sync.Mutex
+	sharedLoggers   = map[string]*fileLogger{}
+)
+
+// sharedFileLogger returns the logger of directory, creating it on first use. A later
+// caller's maxTotalBytes replaces the earlier one; the first caller's logger is kept.
+func sharedFileLogger(directory string, maxTotalBytes int64, logger *slog.Logger) *fileLogger {
+	key := filepath.Clean(directory)
+	if absolute, err := filepath.Abs(key); err == nil {
+		key = absolute
+	}
+	sharedLoggersMu.Lock()
+	shared, ok := sharedLoggers[key]
+	if !ok {
+		shared = newFileLogger(directory, maxTotalBytes, logger)
+		sharedLoggers[key] = shared
+	}
+	sharedLoggersMu.Unlock()
+	if ok {
+		shared.setMaxTotalBytes(maxTotalBytes)
+	}
+	return shared
+}
+
+// setMaxTotalBytes applies a new cap. A changed cap is checked against the directory on
+// the next write, because the tracked size is not kept while there is no cap.
+func (l *fileLogger) setMaxTotalBytes(maxTotalBytes int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.maxTotalBytes == maxTotalBytes {
+		return
+	}
+	l.maxTotalBytes = maxTotalBytes
+	l.lastPrune = time.Time{}
+}
+
+// limit returns the current cap on the directory (0 keeps everything).
+func (l *fileLogger) limit() int64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.maxTotalBytes
+}
 
 func newFileLogger(directory string, maxTotalBytes int64, logger *slog.Logger) *fileLogger {
 	return &fileLogger{
@@ -427,7 +513,7 @@ func (l *fileLogger) initialize() {
 	l.mu.Lock()
 	l.nextID = next
 	l.mu.Unlock()
-	if l.maxTotalBytes > 0 {
+	if l.limit() > 0 {
 		l.prune(entries)
 	}
 }
@@ -436,11 +522,11 @@ func (l *fileLogger) initialize() {
 // written since put the tracked total over the cap with something removable among them
 // (or a closed body file made its bytes removable), or the periodic rescan is due.
 func (l *fileLogger) shouldPrune() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.maxTotalBytes <= 0 {
 		return false
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.trackedBytes > l.maxTotalBytes && l.trackedBytes > l.unprunableBytes {
 		return true
 	}
@@ -449,13 +535,16 @@ func (l *fileLogger) shouldPrune() bool {
 
 // addTrackedBytes counts bytes just written to the directory.
 func (l *fileLogger) addTrackedBytes(delta int64) {
-	if l.maxTotalBytes <= 0 || delta == 0 {
+	if delta == 0 {
 		return
 	}
 	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.maxTotalBytes <= 0 {
+		return
+	}
 	l.trackedBytes += delta
 	l.addedBytes += delta
-	l.mu.Unlock()
 }
 
 // prune rescans the directory, reconciles the tracked total with it and removes the
@@ -464,6 +553,7 @@ func (l *fileLogger) addTrackedBytes(delta int64) {
 func (l *fileLogger) prune(entries []os.DirEntry) {
 	l.mu.Lock()
 	addedBefore := l.addedBytes
+	maxTotal := l.maxTotalBytes
 	l.mu.Unlock()
 	type kept struct {
 		name    string
@@ -500,7 +590,7 @@ func (l *fileLogger) prune(entries []os.DirEntry) {
 
 	var unprunable int64 // removal failures
 	var skipped []kept   // open body files the scan had to leave
-	if total > l.maxTotalBytes {
+	if total > maxTotal {
 		sort.Slice(files, func(i, j int) bool {
 			if !files[i].modTime.Equal(files[j].modTime) {
 				return files[i].modTime.Before(files[j].modTime)
@@ -511,7 +601,7 @@ func (l *fileLogger) prune(entries []os.DirEntry) {
 			return files[i].name < files[j].name
 		})
 		for _, file := range files {
-			if total <= l.maxTotalBytes {
+			if total <= maxTotal {
 				break
 			}
 			if active[file.name] {
@@ -590,7 +680,7 @@ func (l *fileLogger) writeQueue() {
 
 		path := filepath.Join(l.directory, entry.name)
 		var previous int64
-		if l.maxTotalBytes > 0 {
+		if l.limit() > 0 {
 			// a rewritten record replaces its earlier bytes rather than adding to them
 			if info, statErr := os.Stat(path); statErr == nil {
 				previous = info.Size()
@@ -642,14 +732,14 @@ func (l *fileLogger) releaseActive(fileName string) {
 // record that describes it is queued right after) scans if the total is over the cap.
 func (l *fileLogger) finishBodyFile(fileName string, written int64) {
 	l.releaseActive(fileName)
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.maxTotalBytes <= 0 {
 		return
 	}
-	l.mu.Lock()
 	l.trackedBytes += written
 	l.addedBytes += written
 	l.unprunableBytes = 0
-	l.mu.Unlock()
 }
 
 func (l *fileLogger) writeBodyFile(name string, data []byte) bool {
