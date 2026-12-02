@@ -137,7 +137,9 @@ func (b *body) Read(p []byte) (int, error) { return b.reader.Read(p) }
 
 func (b *body) Close() error {
 	b.once.Do(func() {
-		b.stop()
+		if b.stop != nil {
+			b.stop()
+		}
 		b.cancel()
 		_ = b.reader.Close()
 	})

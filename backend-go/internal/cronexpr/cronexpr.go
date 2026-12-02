@@ -180,7 +180,9 @@ func forward(t, candidate time.Time) time.Time {
 }
 
 // firstPass returns the earlier instant that reads the same on the wall clock as t, when t is
-// the second pass through the hour repeated as the clocks go back.
+// the second pass through the hour repeated as the clocks go back. It looks back 24 h for one
+// offset change only: with two changes inside that window it reports no first pass (a false
+// negative), so the repeated wall time may fire twice. No supported zone changes that often.
 func firstPass(t time.Time) (time.Time, bool) {
 	_, offset := t.Zone()
 	_, before := t.Add(-24 * time.Hour).Zone()
