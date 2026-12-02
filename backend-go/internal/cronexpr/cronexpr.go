@@ -104,6 +104,9 @@ func parseField(text string, f field) (uint64, error) {
 		}
 		for value := low; value <= high; value += step {
 			set |= 1 << uint(value)
+			if step > high-value {
+				break // value+step would overflow for a huge step and wrap into the set
+			}
 		}
 	}
 	return set, nil
@@ -124,31 +127,59 @@ func number(text string, f field) (int, error) {
 const maxSearchYears = 5
 
 // Next is the first time after after, in after's location, that the schedule matches, with
-// seconds zero; the zero time when none lies within five years.
+// seconds zero; the zero time when none lies within five years. Fields are matched against
+// the wall clock of after's location, and the result is always later than after. A wall
+// time that does not exist (the hour skipped when the clocks go forward) is skipped, and a
+// wall time that happens twice (the hour repeated when they go back) matches once, at its
+// first occurrence.
 func (s *Schedule) Next(after time.Time) time.Time {
 	location := after.Location()
 	t := after.Truncate(time.Minute).Add(time.Minute)
 	limit := after.AddDate(maxSearchYears, 0, 0)
 	for t.Before(limit) {
 		if s.month&(1<<uint(t.Month())) == 0 {
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, location)
+			t = forward(t, time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, location))
 			continue
 		}
 		if !s.dayMatches(t) {
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, location)
+			t = forward(t, time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, location))
 			continue
 		}
 		if s.hour&(1<<uint(t.Hour())) == 0 {
-			t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, location)
+			t = forward(t, time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, location))
 			continue
 		}
-		if s.minute&(1<<uint(t.Minute())) == 0 {
+		if s.minute&(1<<uint(t.Minute())) == 0 || repeatedWallTime(t) {
 			t = t.Add(time.Minute)
 			continue
 		}
 		return t
 	}
 	return time.Time{}
+}
+
+// forward returns candidate, a wall-clock rounding of t to the start of the next month, day
+// or hour, unless time.Date normalized it back to t or before (the hour that does not exist
+// when the clocks go forward). Then it moves to the next full hour of the wall clock by
+// absolute time, so Next always advances and never skips a minute that exists.
+func forward(t, candidate time.Time) time.Time {
+	if candidate.After(t) {
+		return candidate
+	}
+	return t.Add(time.Duration(60-t.Minute()) * time.Minute)
+}
+
+// repeatedWallTime reports whether t reads the same on the wall clock as an earlier instant:
+// the second pass through the hour repeated when the clocks go back. Next skips it, so a
+// time that happens twice fires once.
+func repeatedWallTime(t time.Time) bool {
+	_, offset := t.Zone()
+	_, before := t.Add(-24 * time.Hour).Zone()
+	if before <= offset {
+		return false
+	}
+	_, earlier := t.Add(-time.Duration(before-offset) * time.Second).Zone()
+	return earlier == before
 }
 
 func (s *Schedule) dayMatches(t time.Time) bool {

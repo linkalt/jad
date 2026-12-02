@@ -77,3 +77,121 @@ func TestParseRefusals(t *testing.T) {
 		}
 	}
 }
+
+// nextWithin runs Next and fails the test when it does not return in time, since a schedule
+// that cannot make progress would hang the trigger manager.
+func nextWithin(t *testing.T, schedule *Schedule, after time.Time) time.Time {
+	t.Helper()
+	done := make(chan time.Time, 1)
+	go func() { done <- schedule.Next(after) }()
+	select {
+	case got := <-done:
+		return got
+	case <-time.After(5 * time.Second):
+		t.Fatalf("Next(%v) did not return", after)
+		return time.Time{}
+	}
+}
+
+func loadZone(t *testing.T, name string) *time.Location {
+	t.Helper()
+	location, err := time.LoadLocation(name)
+	if err != nil {
+		t.Skipf("zone %s unavailable: %v", name, err)
+	}
+	return location
+}
+
+func TestNextAcrossTimeZoneTransitions(t *testing.T) {
+	newYork := loadZone(t, "America/New_York")
+	for _, test := range []struct {
+		name, expression string
+		after            time.Time
+		want             string
+	}{
+		// 02:00 does not exist on 2026-03-08; the search must move on to 03:00 EDT.
+		{"spring forward reaches 03:00", "0 3 * * *", time.Date(2026, 3, 8, 0, 59, 0, 0, newYork), "2026-03-08T03:00:00-04:00"},
+		{"spring forward from 01:30", "0 3 * * *", time.Date(2026, 3, 8, 1, 30, 0, 0, newYork), "2026-03-08T03:00:00-04:00"},
+		// A wall time inside the gap does not exist, so that day is skipped.
+		{"spring forward skips the gap time", "30 2 * * *", time.Date(2026, 3, 8, 0, 0, 0, 0, newYork), "2026-03-09T02:30:00-04:00"},
+		// 01:30 happens twice on 2026-11-01; it fires once, at the first occurrence.
+		{"fall back fires once", "30 1 * * *", time.Date(2026, 11, 1, 0, 0, 0, 0, newYork), "2026-11-01T01:30:00-04:00"},
+		{"fall back does not fire again", "30 1 * * *", time.Date(2026, 11, 1, 1, 30, 0, 0, newYork), "2026-11-02T01:30:00-05:00"},
+		{"fall back second pass is skipped", "30 1 * * *", time.Date(2026, 11, 1, 1, 10, 0, 0, newYork).Add(time.Hour), "2026-11-02T01:30:00-05:00"},
+		{"hour after fall back", "0 2 * * *", time.Date(2026, 11, 1, 0, 0, 0, 0, newYork), "2026-11-01T02:00:00-05:00"},
+		// The day branch makes progress over the gap day too.
+		{"day branch across spring forward", "0 0 9 3 *", time.Date(2026, 3, 8, 0, 0, 0, 0, newYork), "2026-03-09T00:00:00-04:00"},
+	} {
+		schedule, err := Parse(test.expression)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		got := nextWithin(t, schedule, test.after)
+		if got.Format(time.RFC3339) != test.want {
+			t.Errorf("%s: %s after %v = %s, want %s", test.name, test.expression, test.after, got.Format(time.RFC3339), test.want)
+		}
+	}
+}
+
+func TestNextEveryMinuteAcrossSpringForward(t *testing.T) {
+	newYork := loadZone(t, "America/New_York")
+	schedule, err := Parse("* * * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Spring forward: 01:59 EST is followed by 03:00 EDT, one minute later.
+	got := nextWithin(t, schedule, time.Date(2026, 3, 8, 1, 59, 0, 0, newYork).Add(-time.Second))
+	if want := "2026-03-08T01:59:00-05:00"; got.Format(time.RFC3339) != want {
+		t.Fatalf("next = %s, want %s", got.Format(time.RFC3339), want)
+	}
+	got = nextWithin(t, schedule, got)
+	if want := "2026-03-08T03:00:00-04:00"; got.Format(time.RFC3339) != want {
+		t.Fatalf("next = %s, want %s", got.Format(time.RFC3339), want)
+	}
+}
+
+func TestNextWithHalfHourOffsets(t *testing.T) {
+	kolkata := loadZone(t, "Asia/Kolkata")
+	schedule, err := Parse("0 * * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := nextWithin(t, schedule, time.Date(2026, 6, 1, 10, 20, 0, 0, kolkata))
+	if want := "2026-06-01T11:00:00+05:30"; got.Format(time.RFC3339) != want {
+		t.Fatalf("next = %s, want %s", got.Format(time.RFC3339), want)
+	}
+	lordHowe := loadZone(t, "Australia/Lord_Howe") // a 30-minute DST shift
+	half, err := Parse("45 1 * * *")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2026-04-05 02:00 LHDT falls back to 01:30 LHST; 01:45 is wall time seen twice.
+	got = nextWithin(t, half, time.Date(2026, 4, 5, 0, 0, 0, 0, lordHowe))
+	if want := "2026-04-05T01:45:00+11:00"; got.Format(time.RFC3339) != want {
+		t.Fatalf("next = %s, want %s", got.Format(time.RFC3339), want)
+	}
+	got = nextWithin(t, half, got)
+	if want := "2026-04-06T01:45:00+10:30"; got.Format(time.RFC3339) != want {
+		t.Fatalf("next = %s, want %s", got.Format(time.RFC3339), want)
+	}
+}
+
+func TestParseFieldStepDoesNotOverflow(t *testing.T) {
+	minute := field{"minute", 0, 59}
+	for _, text := range []string{"2/9223372036854775807", "2-50/9223372036854775807"} {
+		got, err := parseField(text, minute)
+		if err != nil {
+			t.Fatalf("%s: %v", text, err)
+		}
+		if want := uint64(1) << 2; got != want {
+			t.Errorf("%s: set = %b, want only minute 2", text, got)
+		}
+	}
+	got, err := parseField("1/20", minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := uint64(1<<1 | 1<<21 | 1<<41); got != want {
+		t.Errorf("1/20: set = %b, want %b", got, want)
+	}
+}
