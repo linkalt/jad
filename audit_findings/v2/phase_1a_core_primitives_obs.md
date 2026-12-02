@@ -1,0 +1,75 @@
+# Phase 1a Audit Report — Core Infrastructure, Locks, Gate, Interactions & Observability
+
+- **Task Key (`code_context`):** `AUDIT-P1a` (manifest: `audit_findings/v2/context/phase_1a_map.md`; 211 entries at map time, more were added while fixing)
+- **Baseline Commit:** `d56b90a1` (task base; Step 0 baseline in `audit_findings/v2/00_baseline.md`)
+- **Fix commits (in order):** `0dea2668`, `058a6ef2`, `8db2016a`, `4c08daa1`, `6a3ce28a`, `c39e8d0a`, `e8081f66`, `a0c704d1`, `c6b818db`, `d000e831`, `82e125a6`, `6654b357`, `d544020b`
+- **Scope:** 14 packages, 21 production files, 3,800 LOC, 177 functions/methods (measured at `d56b90a1`, equal to the plan): `fserr`, `serverconfig`, `logging`, `cronexpr`, `sessionlock`, `sessiongate`, `interactions`, `memorytrace`, `tracing`, `httpdebug`, `inprocess`, `responses`, `outputcheck`, `privatefile`. Cross-package callers (#191–#212) were evidence only.
+- **DECISIONS.md Checked:** the records mapped as #131–#149 (notably #139/#140 tracing, #141/#142 inprocess panic paths, #144/#145 http_debug, #146 triggers/cron, #131/#147/#148 session lock, #133/#143 interaction ordering); prior audit item B-C2 (sessionlock) was not re-raised.
+- **Severity mapping:** the Decider ledger uses High/Medium/Low; for the §7 tracker High = P1, Medium = P2, Low/Nit/Perf = P3. No P0.
+- **Summary Counts:** P0: `0` | P1: `1` | P2: `4` | P3: `14` (13 Low + 1 Perf, AF-1-18) | Decision Challenges: `1` (AF-1-20, rejected). REJECTed items (AF-1-16, 20, 21) are not counted in P1–P3.
+
+## User update (verbatim)
+After the first fix plan the user said: "fix with non blocking/ low priority finding". Decision: the Low-severity findings first marked DEFER (AF-1-11..15, 17, 19) and the AF-1-8 residual (AF-1-22) were fixed too. Only AF-1-18 and the cross-process half of D7 remain DEFER (reasons below).
+
+## Audit rounds
+- **DISCOVERY_AUDIT round 1:** slots sol (FINDINGS, 13 blocking), deepseek (FINDINGS, 1 blocking), opus (FINDINGS, 2 blocking). Verdict **3/3 FAIL**.
+- **neon dropped:** its primary `9router/gemini-4-neon-high` failed with 503/403. The fallback `omniroute/gemini-4-neon-high` was dispatched once (`tmp/AT-001/decider_audit_2.md`) and returned no handover.
+- Reports: `tmp/AT-001/audit_r1_sol.md`, `audit_r1_deepseek.md`, `audit_r1_opus.md`; synthesis in `tmp/AT-001/decider_plan_2.md`, re-plan after the user update in `tmp/AT-001/decider_plan_3.md`.
+- **VERIFICATION_AUDIT (audit round 2)** over `d56b90a1..<docs head>`: pending. Status of this phase: fixes committed, pending verification audit round 2.
+
+## 1. State, Lock & Boundary Map (observed)
+- Interactions: `Broker.mu` protects the single slot, its timer and the per-run Seq; `notify` runs outside `b.mu` (#16), which is why delayed events can arrive out of order at the consumer (AF-1-8, AF-1-22).
+- Gate: observed edge `Gate.mu → runRegistry.mu` through `WhileFree` (sol); no reverse edge found.
+- httpdebug: nested edge `capture.mu → logger.mu`, no reverse edge. After AF-1-3 one `fileLogger` is shared per directory (process-wide registry under its own mutex, not held during IO).
+- Goroutines: metrics ticker goroutine in `SetupMetrics`, ended by its stop function (AF-1-6); httpdebug `writeQueue` goroutine has no Close (accepted, AF-1-17 caps its queue); inprocess handler goroutine ends on body close or request cancel (AF-1-11).
+- Persistence/trust boundaries: privatefile 0600 create (no replace), httpdebug files 0600/0700 with redaction, OTLP HTTP export (redirects refused), logging file mode.
+- Full flow map: `audit_findings/v2/context/phase_1a_map.md`.
+
+## 2. Coverage
+- All 21 production files were read through `code_context` (every file has entries). Six mandatory P1 targets, no line drift: #1 inprocess `RoundTrip`, #2 `Broker.Request`, #3 `SetupMetrics`, #4 `snapshot`, #5 httpdebug `RoundTrip`, #6 `parseField` (measured ranges in the manifest).
+- Consensus negatives (no defect found): sessionlock (stale lock by kernel flock drop; B-C2 not re-raised), sessiongate (WhileFree lock order, keyedLocker refcounts, MarkRestoring clear is called), broker settle/timer paths, tool label cap, no prompt/output text in spans or metrics, header redaction list, inprocess `ready` publication, privatefile temp cleanup, memorytrace sampler exit.
+
+## 3. Findings and disposition (AF ledger)
+| AF | Sev | Finding | Disposition | FIX SHA |
+|---|---|---|---|---|
+| AF-1-1 | High | `cronexpr.(*Schedule).Next` could loop forever on a spring-forward gap (`time.Date` normalizes back to `t`) and fired a repeated fall-back hour twice | FIX (D6, D6a) | `0dea2668`, `058a6ef2` |
+| AF-1-2 | Low | `parseField` step overflow (`2/MaxInt` set extra bits) | FIX | `0dea2668` |
+| AF-1-3 | Medium | one `fileLogger` per `NewTransport`: ids reused, records overwritten, open bodies pruned across transports on one dir | FIX in-process (D7) | `8db2016a`, `4c08daa1` |
+| AF-1-4 | Low | `body_file` set although no file was created; `written` counted unwritten bytes | FIX | `8db2016a` |
+| AF-1-5 | Low | URL-valued headers (`Location`, `Content-Location`, `Referer`) copied unredacted | FIX | `8db2016a` |
+| AF-1-6 | Medium | metrics stop joined an uncancellable tick export and could use up the caller's shutdown budget | FIX | `6a3ce28a` |
+| AF-1-7 | Low | OTLP exporters followed redirects (credential headers re-sent, 307/308 replay) | FIX | `6a3ce28a` |
+| AF-1-8 | Medium | delayed clear of question A applied after B's announce erased the pending projection | FIX (D8) | `c39e8d0a` |
+| AF-1-9 | Medium | memorytrace default sink was stdout, corrupting `jad run` JSON/JSONL output | FIX (D9) | `e8081f66` |
+| AF-1-10 | Low | `outputcheck.JSONText` refused a fenced JSON answer containing ``` inside a string | FIX | `e8081f66` |
+| AF-1-11 | Low | inprocess handler stayed blocked in `pipe.Write` after request cancel without `Body.Close` | DEFER → FIX (D11) | `c6b818db` |
+| AF-1-12 | Low | privatefile `linkNew` check-then-rename fallback window | DEFER → FIX (D13) | `d000e831` |
+| AF-1-13 | Low | privatefile directory fsync error ignored | DEFER → FIX (D14, `ErrDirSync`) | `d000e831` |
+| AF-1-14 | Low | OTLP `partialSuccess` on a 2xx treated as success | DEFER → FIX (D15) | `82e125a6`, `6654b357` |
+| AF-1-15 | Low | OTLP endpoint userinfo echoed in setup errors | DEFER → FIX (D16) | `82e125a6` |
+| AF-1-17 | Low | httpdebug metadata queue unbounded, WaitGroup never waited | DEFER → FIX (D17, D17a): cap 4096, drops counted, one warn per episode; `pending` kept and documented as the test flush barrier | `d544020b` |
+| AF-1-19 | Low | `logging.New` chmod on a non-regular log path | DEFER → FIX (D12) | `c6b818db` |
+| AF-1-22 | Low | AF-1-8 residual: a delayed announce of an already ended question | FIX (D10) | `a0c704d1` |
+| AF-1-16 | — | `redactErrorURL` misses the redirect target | **REJECT**: `httpdebug.Transport` is a RoundTripper; each redirect hop is its own `RoundTrip` whose `request.URL` goes through `redactErrorURL`; `*url.Error` wrapping happens in `http.Client`, above the transport | — |
+| AF-1-20 | — | cron `*/n` in a day field counts as restricted (OR rule) (decision challenge) | **REJECT**: consistent with the #146 definition (restricted = not `*`); changing it would silently change existing schedules | — |
+| AF-1-21 | Nit | `Extend` clones `pending` twice (#13) | **REJECT**: no defect | — |
+| AF-1-18 | Perf | `snapshot` holds `mu` for the whole build; `writeBodyFile` is synchronous on the request path (#4, #37) | **DEFER**: unmeasured; the rules forbid speculative optimization and the architecture is accepted (#140). A perf item, not a defect | — |
+| D7 (cross-process) | — | the server and a CLI on one profile directory can still reuse httpdebug ids | **DEFER**: the fix would change the on-disk id/file contract (#144/#145). Documented as an accepted limit in the DECISIONS `http_debug` record | — |
+
+## 4. Fix notes
+- **Decisions D6–D17** are recorded in `tmp/AT-001/decider_plan_2.md` and `decider_plan_3.md` (D6a, D11a, D16a, D17a refine D6, D11, D16, D17).
+- **DECISIONS.md** was edited in `0dea2668`/`058a6ef2` (cron DST semantics, in the #146 triggers record) and `8db2016a` (httpdebug shared logger and capture-failure behaviour, in the `http_debug` record). No new headings were added.
+- **`body_capture_failed` schema note:** an httpdebug record (request or response) gets `body_capture_failed: true` when its body file could not be created or fully written (`transport.go`, set in the request, response and capture paths). Such a record carries no `body_file` when the file was never created, and `body_bytes` counts only bytes actually written (omitted when no body file was created). Pass-through of the upstream body is unchanged. This field is additive to the record JSON.
+- **privatefile (D14):** `Write` returns `ErrDirSync` (wrapped) when the directory open/sync fails after the file is in place; the two non-test callers (`remote.WriteKeyFile`, `remoteapi.WriteTokenRows`) fail on any error and were not changed. On Unix an unopenable directory after a successful write is now an error (previously ignored).
+- Goldens (`messages.jsonl`, #188/#190) and SSE payload shapes were not changed.
+
+## 5. Verification Output
+- Per step: `go test -race -count=1` over the affected packages, each with mutation checks of the new tests (see `tmp/AT-001/executor_handoff_*.md`).
+- **FINAL gate (Step 10):** `./.jad/exec/bash/verify-go.sh --race "./internal/cronexpr/... ./internal/triggers/... ./internal/httpdebug/... ./internal/app/... ./internal/tracing/... ./internal/httpapi/... ./internal/interactions/... ./internal/memorytrace/... ./internal/outputcheck/... ./internal/headless/... ./internal/inprocess/... ./internal/logging/... ./internal/privatefile/..."` → exit 0 (gofmt, vet, test, race, diff-check all 0; 13 packages ok) at `d544020b`.
+- Baseline before the audit: `audit_findings/v2/00_baseline.md`.
+- Pending: VERIFICATION_AUDIT round 2.
+
+## 6. Cross-Phase Seams & Phase 15 Handoff Notes
+- The AF-1-8/AF-1-22 fixes live in the `httpapi` caller (`interaction_state.go`, `registry.go`), outside the 14 packages, because the cause is the broker's notify-outside-lock contract.
+- `privatefile.ErrDirSync` is a new exported sentinel; later phases touching remote key/token writers (Phase 12c) may choose to treat it as written-but-not-durable.
+- Cross-process httpdebug id collisions (D7) and AF-1-18 are carried to Phase 15 as open items.
