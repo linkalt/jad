@@ -409,7 +409,7 @@ func newMetricsExporter(settings sessionfs.MetricsSettings, lookup func(string) 
 	target := metricsURL(settings.Endpoint, lookup)
 	parsed, err := url.Parse(target)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("server.metrics: the OTLP metrics endpoint %q is not an http(s) URL", target)
+		return nil, fmt.Errorf("server.metrics: the OTLP metrics endpoint %q is not an http(s) URL", endpointForError(parsed, err))
 	}
 	headers := http.Header{}
 	for _, name := range []string{envHeaders, envMetricsHeaders} {
@@ -452,9 +452,12 @@ func (e *metricsExporter) export(ctx context.Context, request otlpMetricsRequest
 		return fmt.Errorf("export metrics: %w", err)
 	}
 	defer response.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(response.Body, errorBodyBytes))
+	answer, _ := io.ReadAll(io.LimitReader(response.Body, answerBodyBytes))
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return fmt.Errorf("export metrics: the collector answered HTTP %d: %s", response.StatusCode, strings.TrimSpace(string(answer)))
+		return fmt.Errorf("export metrics: the collector answered HTTP %d: %s", response.StatusCode, truncateAnswer(answer))
+	}
+	if err := partialRejection(answer, "rejectedDataPoints"); err != nil {
+		return fmt.Errorf("export metrics: %w", err)
 	}
 	return nil
 }

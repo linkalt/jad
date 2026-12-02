@@ -51,7 +51,7 @@ func newJSONExporter(endpoint string, lookup func(string) string) (*jsonExporter
 	target := tracesURL(endpoint, lookup)
 	parsed, err := url.Parse(target)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return nil, fmt.Errorf("the OTLP traces endpoint %q is not an http(s) URL", target)
+		return nil, fmt.Errorf("the OTLP traces endpoint %q is not an http(s) URL", endpointForError(parsed, err))
 	}
 	headers := http.Header{}
 	for _, name := range []string{envHeaders, envTracesHeaders} {
@@ -116,9 +116,12 @@ func (e *jsonExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnl
 		return fmt.Errorf("export %d spans: %w", len(spans), err)
 	}
 	defer response.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(response.Body, errorBodyBytes))
+	answer, _ := io.ReadAll(io.LimitReader(response.Body, answerBodyBytes))
 	if response.StatusCode < 200 || response.StatusCode > 299 {
-		return fmt.Errorf("export %d spans: the collector answered HTTP %d: %s", len(spans), response.StatusCode, strings.TrimSpace(string(answer)))
+		return fmt.Errorf("export %d spans: the collector answered HTTP %d: %s", len(spans), response.StatusCode, truncateAnswer(answer))
+	}
+	if err := partialRejection(answer, "rejectedSpans"); err != nil {
+		return fmt.Errorf("export %d spans: %w", len(spans), err)
 	}
 	return nil
 }
@@ -130,6 +133,63 @@ func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLa
 
 // Shutdown releases nothing: each export is one request.
 func (e *jsonExporter) Shutdown(context.Context) error { return nil }
+
+// answerBodyBytes bounds how much of a collector's answer is read; the rest is dropped.
+const answerBodyBytes = 64 << 10
+
+// truncateAnswer keeps the first errorBodyBytes of a refused export's answer for the error.
+func truncateAnswer(answer []byte) string {
+	if len(answer) > errorBodyBytes {
+		answer = answer[:errorBodyBytes]
+	}
+	return strings.TrimSpace(string(answer))
+}
+
+// endpointForError names an endpoint in an error without its credentials: the redacted
+// form when it parsed with a host (so userinfo is separated), a placeholder otherwise (a
+// failed or opaque parse leaves the raw text, credentials included).
+func endpointForError(parsed *url.URL, err error) string {
+	if err != nil || parsed == nil || parsed.Host == "" {
+		return "(unparseable)"
+	}
+	return parsed.Redacted()
+}
+
+// otlpCount is an OTLP/JSON int64: a decimal string or a number.
+type otlpCount int64
+
+func (c *otlpCount) UnmarshalJSON(data []byte) error {
+	value, err := strconv.ParseInt(strings.Trim(string(data), `"`), 10, 64)
+	if err != nil {
+		return err
+	}
+	*c = otlpCount(value)
+	return nil
+}
+
+// partialRejection reports a 2xx answer whose partialSuccess says the collector dropped
+// items (field: rejectedSpans or rejectedDataPoints). An empty or unreadable body is a
+// success: partialSuccess is optional and some collectors answer with plain text.
+func partialRejection(answer []byte, field string) error {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(answer, &fields) != nil {
+		return nil
+	}
+	var partial map[string]json.RawMessage
+	if json.Unmarshal(fields["partialSuccess"], &partial) != nil {
+		return nil
+	}
+	var rejected otlpCount
+	if json.Unmarshal(partial[field], &rejected) != nil || rejected <= 0 {
+		return nil
+	}
+	var message string
+	_ = json.Unmarshal(partial["errorMessage"], &message)
+	if len(message) > errorBodyBytes {
+		message = message[:errorBodyBytes]
+	}
+	return fmt.Errorf("the collector rejected %d (%s): %s", int64(rejected), field, strings.TrimSpace(message))
+}
 
 // The OTLP/JSON shapes. Ids are lowercase hex and 64-bit integers are decimal strings, as
 // the OTLP JSON mapping requires.

@@ -259,3 +259,66 @@ func TestExportersDoNotFollowRedirects(t *testing.T) {
 		t.Fatalf("the redirect target got %d requests, want 0", len(target.bodies))
 	}
 }
+
+func answeringWith(t *testing.T, status int, body string) string {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func TestExportersReportPartialSuccessRejections(t *testing.T) {
+	stub := tracetest.SpanStub{Name: "x", SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}}), StartTime: time.Unix(1, 0), EndTime: time.Unix(2, 0)}
+	spans := []sdktrace.ReadOnlySpan{stub.Snapshot()}
+	metrics := otlpMetricsRequest{ResourceMetrics: []otlpResourceMetrics{{ScopeMetrics: []otlpScopeMetrics{{Metrics: []otlpMetric{{Name: "m"}}}}}}}
+	cases := []struct {
+		body    string
+		wantErr string
+	}{
+		{"", ""},
+		{"{}", ""},
+		{"not json", ""},
+		{`{"partialSuccess":{}}`, ""},
+		{`{"partialSuccess":{"rejectedSpans":"0","rejectedDataPoints":0}}`, ""},
+		{`{"partialSuccess":{"rejectedSpans":"3","errorMessage":"too old"}}`, "rejectedSpans"},
+		{`{"partialSuccess":{"rejectedDataPoints":2,"errorMessage":"bad"}}`, "rejectedDataPoints"},
+	}
+	for _, c := range cases {
+		url := answeringWith(t, http.StatusOK, c.body)
+		traces, err := newJSONExporter(url, lookupFrom(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		metric, err := newMetricsExporter(sessionfs.MetricsSettings{Endpoint: url}, lookupFrom(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tracesErr, metricsErr := traces.ExportSpans(context.Background(), spans), metric.export(context.Background(), metrics)
+		for name, got := range map[string]error{"traces": tracesErr, "metrics": metricsErr} {
+			field := "rejectedSpans"
+			if name == "metrics" {
+				field = "rejectedDataPoints"
+			}
+			want := c.wantErr == field
+			if want != (got != nil) || (want && !strings.Contains(got.Error(), field)) {
+				t.Errorf("%s with body %q: error = %v", name, c.body, got)
+			}
+		}
+	}
+}
+
+func TestExporterEndpointErrorsHideCredentials(t *testing.T) {
+	for _, endpoint := range []string{"ftp://user:secret@host/x", "user:secret@host", "http://user:secret@/x", "http://user:secret@host:bad"} {
+		_, tracesErr := newJSONExporter(endpoint, lookupFrom(nil))
+		_, metricsErr := newMetricsExporter(sessionfs.MetricsSettings{Endpoint: endpoint}, lookupFrom(nil))
+		for _, err := range []error{tracesErr, metricsErr} {
+			if err == nil || strings.Contains(err.Error(), "secret") {
+				t.Errorf("endpoint %q: error = %v", endpoint, err)
+			}
+		}
+	}
+}
