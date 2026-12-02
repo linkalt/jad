@@ -343,6 +343,9 @@ type activeRun struct {
 
 	// interactionSeq is the newest broker transition applied per interaction id. Guarded by mu.
 	interactionSeq map[string]uint64
+	// newestInteractionSeq is the highest non-zero broker Seq applied by this run, over all
+	// interaction ids. Guarded by mu.
+	newestInteractionSeq uint64
 
 	// providerRetry is the provider retry the run is waiting on, replayed to a client
 	// that attaches mid-wait. nil when the run is not waiting. Guarded by mu.

@@ -44,10 +44,18 @@ func (r *activeRun) setPendingInteraction(pending *tools.PendingInteraction, end
 			r.mu.Unlock()
 			return
 		}
+		// The broker holds one question at a time and numbers its transitions per run, so an
+		// announce or extension of an older question, below a Seq already applied for another
+		// one, proves that question ended. It is dropped even when nothing is pending.
+		if next != nil && seq < r.newestInteractionSeq {
+			r.mu.Unlock()
+			return
+		}
 		if r.interactionSeq == nil {
 			r.interactionSeq = make(map[string]uint64)
 		}
 		r.interactionSeq[id] = seq
+		r.newestInteractionSeq = max(r.newestInteractionSeq, seq)
 	}
 	// The per-id gate above cannot order events of different questions: the broker
 	// notifies outside its lock, so a delayed event for an earlier question can arrive

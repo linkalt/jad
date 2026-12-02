@@ -160,3 +160,66 @@ func TestDelayedExtendOfAnEarlierQuestionDoesNotReplaceTheNextOne(t *testing.T) 
 		t.Fatalf("interaction frames = %d (%q), want the announces of A and B only", len(frames), frames)
 	}
 }
+
+// A delayed announce of a question that already ended must not show it again, even
+// when nothing is pending: a newer question of the run was already applied.
+func TestDelayedAnnounceOfAnEndedQuestionIsIgnoredWhenNothingIsPending(t *testing.T) {
+	run, err := newRunRegistry(time.Minute, 1<<20, 0).begin("session\x00dev", "turn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue := run.subscribe()
+	// Broker: A requested (seq 1), A settled (seq 2), B requested (seq 3), B settled (seq 4).
+	// B's events are applied first, A's arrive late.
+	run.setPendingInteraction(&tools.PendingInteraction{ID: "B", Seq: 3, Tool: "request_draft", ToolCallID: "call-2"}, nil)
+	run.setPendingInteraction(nil, &tools.InteractionEnd{InteractionID: "B", Tool: "request_draft", Outcome: tools.InteractionAnswered, Seq: 4})
+	framesBefore := len(interactionFrames(t, queue))
+	if framesBefore != 2 {
+		t.Fatalf("interaction frames = %d, want the announce and clear of B", framesBefore)
+	}
+
+	run.setPendingInteraction(&tools.PendingInteraction{ID: "A", Seq: 1, Tool: "request_draft", ToolCallID: "call-1"}, nil)
+	if got := pendingInteractionID(run); got != "" {
+		t.Fatalf("pending after the delayed announce of A = %q, want none", got)
+	}
+	run.setPendingInteraction(nil, &tools.InteractionEnd{InteractionID: "A", Tool: "request_draft", Outcome: tools.InteractionAnswered, Seq: 2})
+	if got := pendingInteractionID(run); got != "" {
+		t.Fatalf("pending after the delayed clear of A = %q, want none", got)
+	}
+	if frames := interactionFrames(t, queue); len(frames) != 0 {
+		t.Fatalf("delayed events of the ended question were published: %q", frames)
+	}
+}
+
+// A clear with Seq 0 (the run-finish clear) must not move the ordering floor.
+func TestFinishClearDoesNotRaiseTheInteractionOrderFloor(t *testing.T) {
+	run, err := newRunRegistry(time.Minute, 1<<20, 0).begin("session\x00dev", "turn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.setPendingInteraction(&tools.PendingInteraction{ID: "A", Seq: 1, Tool: "request_draft", ToolCallID: "call-1"}, nil)
+	run.setPendingInteraction(nil, &tools.InteractionEnd{InteractionID: "A", Tool: "request_draft", Outcome: tools.InteractionAnswered})
+	run.mu.Lock()
+	floor := run.newestInteractionSeq
+	run.mu.Unlock()
+	if floor != 1 {
+		t.Fatalf("order floor after a Seq 0 clear = %d, want 1", floor)
+	}
+}
+
+// A late clear of an old question must not lower the ordering floor, or a late announce
+// of a middle question would show an ended question again.
+func TestLateClearOfAnOldQuestionDoesNotLowerTheOrderFloor(t *testing.T) {
+	run, err := newRunRegistry(time.Minute, 1<<20, 0).begin("session\x00dev", "turn-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Broker: A (1,2), B (3,4), C (5,6). Only C's events were applied; A's and B's arrive late.
+	run.setPendingInteraction(&tools.PendingInteraction{ID: "C", Seq: 5, Tool: "request_draft", ToolCallID: "call-3"}, nil)
+	run.setPendingInteraction(nil, &tools.InteractionEnd{InteractionID: "C", Tool: "request_draft", Outcome: tools.InteractionAnswered, Seq: 6})
+	run.setPendingInteraction(nil, &tools.InteractionEnd{InteractionID: "A", Tool: "request_draft", Outcome: tools.InteractionAnswered, Seq: 2})
+	run.setPendingInteraction(&tools.PendingInteraction{ID: "B", Seq: 3, Tool: "request_draft", ToolCallID: "call-2"}, nil)
+	if got := pendingInteractionID(run); got != "" {
+		t.Fatalf("pending after the late announce of B = %q, want none", got)
+	}
+}
