@@ -49,7 +49,17 @@ func (r *activeRun) setPendingInteraction(pending *tools.PendingInteraction, end
 		}
 		r.interactionSeq[id] = seq
 	}
-	if next == nil && r.pendingInteraction == nil {
+	// The per-id gate above cannot order events of different questions: the broker
+	// notifies outside its lock, so a delayed event for an earlier question can arrive
+	// after the next one was announced. A clear applies only to the question it ends,
+	// and an announce or extension never replaces a newer question (Seq is per run).
+	current := r.pendingInteraction
+	if next == nil {
+		if current == nil || current.ID != id {
+			r.mu.Unlock()
+			return
+		}
+	} else if current != nil && current.ID != next.ID && current.Seq > next.Seq {
 		r.mu.Unlock()
 		return
 	}
