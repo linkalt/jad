@@ -331,15 +331,16 @@ func signalExecReaperDescendants(child int, group bool, signal syscall.Signal) {
 // descendant a pass missed because its parent exited between two reads was reparented to its
 // nearest living ancestor that is a subreaper: the reaper, or a descendant the pass had
 // already reached. Either way it stays reachable from the reaper. When the adopter, or a
-// process on the path to it, exits during a pass, that pass either reaches a different set of
-// processes than the one before or fails to read that process's children, and both force a
-// further pass within the bound. A pass can still miss a descendant: one forked or
-// reparented after its adopter's read; one that moves between the adopter's threads while
-// procChildren reads their lists one by one; and one under a path process that exited and was
-// read as a zombie, which returns ok with an empty list, so that exit shows only through
-// the reached-set term. The bound keeps a program that orphans children
-// without end from holding the reaper's select loop, whose force signal and kill poll must
-// still be served; the kill poll walks again every execReaperKillPoll and recovers these.
+// process on the path to it, exits during a pass, that pass forces a further pass within the
+// bound if it reaches a different set of processes than the one before or fails to read that
+// process's children; an exit read as a zombie may do neither. A pass can still miss a
+// descendant: one forked or reparented after its adopter's read; one that moves between the
+// adopter's threads while procChildren reads their lists one by one; and one under a path
+// process that exited and was read as a zombie, which returns ok with an empty list. The
+// bound keeps a program that orphans children without end from holding the reaper's select
+// loop, whose force signal and kill poll must still be served. Once forced cleanup starts,
+// the kill poll walks again every execReaperKillPoll and recovers these; the call's SIGTERM
+// alone makes one walk.
 const execReaperRereads = 4
 
 // execReaperDescendants lists this process's descendants: from the children lists of
