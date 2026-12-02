@@ -150,7 +150,7 @@ func TestSetsidChildGetsTheCallsSIGTERM(t *testing.T) {
 }
 
 // A setsid sleep whose shell exits between the walk's read of the reaper's children and its
-// read of the shell's is reparented to the reaper; the re-read lists it, once.
+// read of the shell's is reparented to the reaper; the next pass lists it, once.
 func TestExecReaperDescendantsFindsAnOrphanReparentedMidWalk(t *testing.T) {
 	const self, shell, sleep = 1, 2, 3
 	reads := map[int]int{}
@@ -168,12 +168,13 @@ func TestExecReaperDescendantsFindsAnOrphanReparentedMidWalk(t *testing.T) {
 	if want := []int{shell, sleep}; !slices.Equal(got, want) {
 		t.Fatalf("descendants %v, want %v", got, want)
 	}
-	if want := map[int]int{self: 3, shell: 1, sleep: 1}; !maps.Equal(reads, want) {
-		t.Fatalf("reads %v, want %v: a walk, a re-read that finds the sleep, one that finds none", reads, want)
+	if want := map[int]int{self: 3, shell: 3, sleep: 2}; !maps.Equal(reads, want) {
+		t.Fatalf("reads %v, want %v: a pass, one that finds the sleep, one that finds none, each reading every reachable process once", reads, want)
 	}
 }
 
-// A process listed twice, under two parents or again on a re-read, is listed and walked once.
+// A process found twice, under two parents or again on a later pass, is listed once and read
+// once per pass.
 func TestExecReaperDescendantsListsEachProcessOnce(t *testing.T) {
 	const self, first, second, shared = 1, 2, 3, 4
 	reads := map[int]int{}
@@ -194,8 +195,8 @@ func TestExecReaperDescendantsListsEachProcessOnce(t *testing.T) {
 	if want := []int{first, second, shared}; !slices.Equal(slices.Sorted(slices.Values(got)), want) {
 		t.Fatalf("descendants %v, want each of %v once", got, want)
 	}
-	if want := map[int]int{self: 2, first: 1, second: 1, shared: 1}; !maps.Equal(reads, want) {
-		t.Fatalf("reads %v, want %v", reads, want)
+	if want := map[int]int{self: 2, first: 2, second: 2, shared: 2}; !maps.Equal(reads, want) {
+		t.Fatalf("reads %v, want %v: each process once per pass, though it has two parents", reads, want)
 	}
 }
 
@@ -237,6 +238,56 @@ func TestExecReaperDescendantsBySnapshotsFindAnOrphanReparentedMidScan(t *testin
 	}
 	if taken != 3 {
 		t.Fatalf("%d snapshots, want 3: a walk, a re-read that finds the sleep, one that finds none", taken)
+	}
+}
+
+// A grandchild whose parent exits between the walk's reads is adopted by its nearest living
+// subreaper, which may be a descendant the walk already listed rather than the reaper: the
+// next pass reads that subreaper again and lists the grandchild, once.
+func TestExecReaperDescendantsFindsAnOrphanAdoptedByANestedSubreaper(t *testing.T) {
+	const self, subreaper, parent, child = 1, 2, 3, 4
+	reads := map[int]int{}
+	children := func(pid int) ([]int, bool) {
+		reads[pid]++
+		switch pid {
+		case self:
+			return []int{subreaper}, true
+		case subreaper:
+			if reads[subreaper] == 1 {
+				return []int{parent}, true
+			}
+			return []int{child}, true // the parent has exited; the subreaper adopted its child
+		}
+		return nil, true
+	}
+	got := execReaperDescendantsFrom(self, children)
+	if want := []int{subreaper, parent, child}; !slices.Equal(got, want) {
+		t.Fatalf("descendants %v, want %v", got, want)
+	}
+	if want := map[int]int{self: 3, subreaper: 3, parent: 1, child: 2}; !maps.Equal(reads, want) {
+		t.Fatalf("reads %v, want %v: every pass reads each reachable process once", reads, want)
+	}
+}
+
+// Without children lists, the pass that finds an orphan adopted by a nested subreaper takes
+// its own snapshot of the parents.
+func TestExecReaperDescendantsBySnapshotsFindAnOrphanAdoptedByANestedSubreaper(t *testing.T) {
+	const self, subreaper, parent, child = 1, 2, 3, 4
+	snapshots := []map[int][]int{
+		{self: {subreaper}, subreaper: {parent}},
+		{self: {subreaper}, subreaper: {child}},
+	}
+	taken := 0
+	snapshot := func() map[int][]int {
+		taken++
+		return snapshots[min(taken, len(snapshots))-1]
+	}
+	got := execReaperDescendantsFrom(self, procChildrenFromSnapshots(self, snapshot))
+	if want := []int{subreaper, parent, child}; !slices.Equal(got, want) {
+		t.Fatalf("descendants %v, want %v", got, want)
+	}
+	if taken != 3 {
+		t.Fatalf("%d snapshots, want 3: a walk, a pass that finds the child, one that finds none", taken)
 	}
 }
 

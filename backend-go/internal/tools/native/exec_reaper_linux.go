@@ -326,12 +326,13 @@ func signalExecReaperDescendants(child int, group bool, signal syscall.Signal) {
 	}
 }
 
-// execReaperRereads bounds how often execReaperDescendantsFrom reads the reaper's own children
-// again after a walk. A descendant the walk missed because its parent exited between two
-// reads was reparented to the reaper, the nearest subreaper, and stays its child, so a re-read
-// finds it. The bound keeps a program that orphans children without end from holding the
-// reaper's select loop, whose force signal and kill poll must still be served; the kill poll
-// walks again every execReaperKillPoll.
+// execReaperRereads bounds how many passes execReaperDescendantsFrom makes after the first. A
+// descendant a pass missed because its parent exited between two reads was reparented to its
+// nearest living ancestor that is a subreaper: the reaper, or a descendant the pass had
+// already reached. Either way it stays reachable from the reaper, so the next pass finds it.
+// The bound keeps a program that orphans children without end from holding the reaper's
+// select loop, whose force signal and kill poll must still be served; the kill poll walks
+// again every execReaperKillPoll.
 const execReaperRereads = 4
 
 // execReaperDescendants lists this process's descendants: from the children lists of
@@ -345,13 +346,16 @@ func execReaperDescendants() []int {
 	return execReaperDescendantsFrom(self, procChildren)
 }
 
-// execReaperDescendantsFrom lists self's descendants by children, each once: a walk from self,
-// then up to execReaperRereads re-reads of self's children that walk the ones not yet listed,
-// until a re-read finds none.
+// execReaperDescendantsFrom lists self's descendants by children, each once: a pass from self,
+// then up to execReaperRereads more, until one lists nothing new. Every pass reads the
+// children of each process reachable from self once, those listed by an earlier pass
+// included, so a process adopted by a descendant that was already listed is found too.
 func execReaperDescendantsFrom(self int, children func(int) ([]int, bool)) []int {
 	var descendants []int
 	listed := map[int]bool{self: true}
-	walk := func(pending []int) {
+	pass := func() {
+		visited := map[int]bool{self: true}
+		pending := []int{self}
 		for len(pending) > 0 {
 			pid := pending[len(pending)-1]
 			pending = pending[:len(pending)-1]
@@ -360,15 +364,18 @@ func execReaperDescendantsFrom(self int, children func(int) ([]int, bool)) []int
 				if !listed[child] {
 					listed[child] = true
 					descendants = append(descendants, child)
+				}
+				if !visited[child] {
+					visited[child] = true
 					pending = append(pending, child)
 				}
 			}
 		}
 	}
-	walk([]int{self})
+	pass()
 	for range execReaperRereads {
 		found := len(descendants)
-		walk([]int{self})
+		pass()
 		if len(descendants) == found {
 			break
 		}
