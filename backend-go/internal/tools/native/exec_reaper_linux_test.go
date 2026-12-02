@@ -446,7 +446,9 @@ func TestChildrenByParentReportsATornSnapshot(t *testing.T) {
 
 // A pass that reaches the same processes as the one before and lists nothing new is not
 // stable when one of its reads failed: that process may have exited before its children
-// were read. The walk goes on, and ends at the first pass whose reads all succeeded.
+// were read. The walk goes on, and ends at the first stable pass: one whose reads all
+// succeeded, that reaches the same processes as the pass before, and that lists nothing new
+// (here pass 4).
 func TestExecReaperDescendantsKeepWalkingAfterAFailedRead(t *testing.T) {
 	const self, r, n = 1, 2, 3
 	reads := map[int]int{}

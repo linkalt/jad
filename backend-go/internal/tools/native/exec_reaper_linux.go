@@ -333,11 +333,13 @@ func signalExecReaperDescendants(child int, group bool, signal syscall.Signal) {
 // already reached. Either way it stays reachable from the reaper. When the adopter, or a
 // process on the path to it, exits during a pass, that pass either reaches a different set of
 // processes than the one before or fails to read that process's children, and both force a
-// further pass within the bound. A pass that reached every process and read each one
-// completely lists every descendant that existed when it was read, apart from one forked or
-// reparented after its adopter's read. The bound keeps a program that orphans children
+// further pass within the bound. A pass can still miss a descendant: one forked or
+// reparented after its adopter's read; one that moves between the adopter's threads while
+// procChildren reads their lists one by one; and one under a path process that exited and was
+// read as a zombie, which returns ok with an empty list, so that exit shows only through
+// the reached-set term. The bound keeps a program that orphans children
 // without end from holding the reaper's select loop, whose force signal and kill poll must
-// still be served; the kill poll walks again every execReaperKillPoll.
+// still be served; the kill poll walks again every execReaperKillPoll and recovers these.
 const execReaperRereads = 4
 
 // execReaperDescendants lists this process's descendants: from the children lists of
@@ -396,7 +398,8 @@ func execReaperDescendantsFrom(self int, children func(int) ([]int, bool)) []int
 }
 
 // procChildren is pid's children from its threads' children lists; ok is false when the
-// lists cannot be read.
+// lists cannot be read, and true when any thread's list was read. The lists are read one by
+// one, not as one atomic read.
 func procChildren(pid int) ([]int, bool) {
 	base := "/proc/" + strconv.Itoa(pid) + "/task/"
 	tasks, err := os.ReadDir(base)
