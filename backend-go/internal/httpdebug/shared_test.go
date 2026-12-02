@@ -205,6 +205,10 @@ func TestTransportMarksAResponseBodyWhoseWriteFailed(t *testing.T) {
 	if record["body_capture_failed"] != true || record["body_bytes"] != float64(20) || record["body_truncated"] != true {
 		t.Errorf("record = %#v, want body_capture_failed, body_bytes 20, body_truncated", record)
 	}
+	// the file was created before the write failed, so the record still names the partial file
+	if record["body_file"] != "response1.body" {
+		t.Errorf("body_file = %v, want response1.body", record["body_file"])
+	}
 	if got := readRaw(t, directory, "response1.body"); got != strings.Repeat("r", 20) {
 		t.Errorf("body file = %q, want the 20 bytes stored before the failure", got)
 	}
@@ -288,5 +292,68 @@ func TestTransportMarksARequestBodyThatCouldNotBeStored(t *testing.T) {
 	}
 	if _, ok := record["body_bytes"]; ok || record["body_capture_failed"] != true {
 		t.Errorf("record = %#v, want body_capture_failed and no body_bytes", record)
+	}
+}
+
+// The retained .body file of a record whose metadata file was dropped still holds an id: a
+// fresh logger must continue after it instead of truncating it with a new record.
+func TestFreshLoggerSeedsIDsFromBodyFilesToo(t *testing.T) {
+	directory := t.TempDir()
+	if err := os.WriteFile(filepath.Join(directory, "request7.body"), []byte("retained"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	transport := pruneTransport(directory, 0, fixedResponses(5))
+	roundTripAndDrain(t, transport, 5)
+	transport.logger.pending.Wait()
+
+	if got := readRecord(t, directory, "request8")["direction"]; got != "request" {
+		t.Errorf("request8 direction = %v, want a record that continues after request7.body", got)
+	}
+	if got := readRaw(t, directory, "request7.body"); got != "retained" {
+		t.Errorf("request7.body = %q, want it left as it was", got)
+	}
+}
+
+// capChangingEntry is a directory entry whose Info call changes the cap, as a later
+// transport on the directory does while a scan is running.
+type capChangingEntry struct {
+	os.DirEntry
+	change func()
+}
+
+func (e capChangingEntry) Info() (os.FileInfo, error) {
+	e.change()
+	return e.DirEntry.Info()
+}
+
+// A cap change that lands during the scan must stop the removals made under the old cap
+// and keep the rescan request that the change made (lastPrune stays zero).
+func TestPruneStopsAndKeepsTheRescanRequestWhenTheCapChangesDuringTheScan(t *testing.T) {
+	directory := t.TempDir()
+	logger := pruneTransport(directory, 100, fixedResponses(10)).logger
+	for _, name := range []string{"request1", "response1.body", "response2"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(strings.Repeat("x", 200)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range entries {
+		entries[i] = capChangingEntry{DirEntry: entries[i], change: func() { logger.setMaxTotalBytes(0) }}
+	}
+	before, _ := debugFiles(t, directory)
+
+	logger.prune(entries)
+
+	if after, _ := debugFiles(t, directory); len(after) != len(before) {
+		t.Fatalf("files before %v, after %v: a scan removed files under a cap that was replaced", before, after)
+	}
+	logger.mu.Lock()
+	last := logger.lastPrune
+	logger.mu.Unlock()
+	if !last.IsZero() {
+		t.Errorf("lastPrune = %v, want zero: the scan overwrote the rescan request of the cap change", last)
 	}
 }

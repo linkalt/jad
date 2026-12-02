@@ -28,7 +28,6 @@ const bodyFileSuffix = ".body"
 
 var (
 	sensitiveHeaderPattern = regexp.MustCompile(`(?i)(?:authorization|api[-_]?key|token|secret|cookie|set-cookie|proxy-authorization)`)
-	debugFilePattern       = regexp.MustCompile(`^(?:request|response)([0-9]+)$`)
 	debugAnyFilePattern    = regexp.MustCompile(`^(?:request|response)([0-9]+)(?:\.body)?$`)
 	sensitiveQueryPattern  = regexp.MustCompile(`(?i)(?:key|token|secret|signature|sig|password|passwd|auth|credential)`)
 	// urlValuedHeaders hold a URL that can carry userinfo or credential query values.
@@ -416,6 +415,14 @@ type fileLogger struct {
 	// now and pruneInterval make the periodic rescan testable without sleeping.
 	now           func() time.Time
 	pruneInterval time.Duration
+
+	// capVersion counts the real changes of maxTotalBytes (guarded by mu). prune compares
+	// it to the value it started with, under pruneMu, before every removal: a scan that
+	// began with an old cap stops removing and leaves the rescan request of the change.
+	// Lock order: pruneMu, then mu. pruneMu is never taken with mu or a capture lock held
+	// and never held across the directory scan.
+	capVersion int64
+	pruneMu    sync.Mutex
 }
 
 // defaultPruneInterval is how often a write also rescans the directory, so files that
@@ -460,12 +467,17 @@ func sharedFileLogger(directory string, maxTotalBytes int64, logger *slog.Logger
 // setMaxTotalBytes applies a new cap. A changed cap is checked against the directory on
 // the next write, because the tracked size is not kept while there is no cap.
 func (l *fileLogger) setMaxTotalBytes(maxTotalBytes int64) {
+	// pruneMu first: a removal in flight finishes before the change, and the next one
+	// sees the new version
+	l.pruneMu.Lock()
+	defer l.pruneMu.Unlock()
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.maxTotalBytes == maxTotalBytes {
 		return
 	}
 	l.maxTotalBytes = maxTotalBytes
+	l.capVersion++
 	l.lastPrune = time.Time{}
 }
 
@@ -518,7 +530,9 @@ func (l *fileLogger) initialize() {
 		if !entry.Type().IsRegular() {
 			continue
 		}
-		match := debugFilePattern.FindStringSubmatch(entry.Name())
+		// metadata and .body names both: a retained body file of a dropped record must
+		// not have its id reused, or the next record would truncate it
+		match := debugAnyFilePattern.FindStringSubmatch(entry.Name())
 		if len(match) != 2 {
 			continue
 		}
@@ -571,6 +585,7 @@ func (l *fileLogger) prune(entries []os.DirEntry) {
 	l.mu.Lock()
 	addedBefore := l.addedBytes
 	maxTotal := l.maxTotalBytes
+	version := l.capVersion
 	l.mu.Unlock()
 	if maxTotal <= 0 {
 		// The cap was removed after the caller checked it (a later transport on this
@@ -631,7 +646,10 @@ func (l *fileLogger) prune(entries []os.DirEntry) {
 				skipped = append(skipped, file)
 				continue
 			}
-			err := os.Remove(filepath.Join(l.directory, file.name))
+			removable, err := l.removeIfCapUnchanged(file.name, version)
+			if !removable {
+				break // the cap changed: this scan's cap is stale
+			}
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				l.log.Warn("unable to prune HTTP debug file", slog.String("name", file.name), slog.Any("error", err))
 				unprunable += file.size
@@ -653,8 +671,27 @@ func (l *fileLogger) prune(entries []os.DirEntry) {
 	// tracked size can be too high (one extra scan) but never too low
 	l.trackedBytes = total + (l.addedBytes - addedBefore)
 	l.unprunableBytes = unprunable
-	l.lastPrune = l.now()
+	// A cap change during the scan asked for a rescan (lastPrune zero): keep that request.
+	if l.capVersion == version {
+		l.lastPrune = l.now()
+	}
 	l.mu.Unlock()
+}
+
+// removeIfCapUnchanged removes one file of directory unless the cap changed since the scan
+// began (version). pruneMu makes the check and the removal one step with respect to
+// setMaxTotalBytes; it is not held for anything else. removable is false when the cap
+// changed and nothing was removed.
+func (l *fileLogger) removeIfCapUnchanged(name string, version int64) (removable bool, err error) {
+	l.pruneMu.Lock()
+	defer l.pruneMu.Unlock()
+	l.mu.Lock()
+	changed := l.capVersion != version
+	l.mu.Unlock()
+	if changed {
+		return false, nil
+	}
+	return true, os.Remove(filepath.Join(l.directory, name))
 }
 
 // pruneDirectory is the write-driven scan: it lists the directory and prunes it.
