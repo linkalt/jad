@@ -107,10 +107,23 @@ func TestDefaultSinkWritesToStderrNotStdout(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldOut, oldErr := os.Stdout, os.Stderr
+	restored := false
+	restore := func() {
+		if !restored {
+			restored = true
+			os.Stdout, os.Stderr = oldOut, oldErr
+		}
+	}
+	t.Cleanup(func() {
+		restore()
+		for _, f := range []*os.File{stdoutR, stdoutW, stderrR, stderrW} {
+			_ = f.Close()
+		}
+	})
 	os.Stdout, os.Stderr = stdoutW, stderrW
 	trace := New(Options{Enabled: true, SampleInterval: time.Hour, ReadMemory: func() Snapshot { return Snapshot{} }})
 	trace.BeginRun().Stop()
-	os.Stdout, os.Stderr = oldOut, oldErr
+	restore()
 	_ = stdoutW.Close()
 	_ = stderrW.Close()
 	outBytes, _ := io.ReadAll(stdoutR)
