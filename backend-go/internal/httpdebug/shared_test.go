@@ -357,3 +357,55 @@ func TestPruneStopsAndKeepsTheRescanRequestWhenTheCapChangesDuringTheScan(t *tes
 		t.Errorf("lastPrune = %v, want zero: the scan overwrote the rescan request of the cap change", last)
 	}
 }
+
+// A cap change to a smaller non-zero value during the scan keeps the old scan from
+// removing anything, and the next prune applies the new cap to the directory.
+func TestPruneAppliesTheNewNonZeroCapOnTheRescanAfterAChangeDuringTheScan(t *testing.T) {
+	directory := t.TempDir()
+	logger := pruneTransport(directory, 100, fixedResponses(10)).logger
+	for _, name := range []string{"request1", "response1.body", "response2"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(strings.Repeat("x", 200)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() []os.DirEntry {
+		entries, err := os.ReadDir(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entries
+	}
+	entries := read()
+	for i := range entries {
+		entries[i] = capChangingEntry{DirEntry: entries[i], change: func() { logger.setMaxTotalBytes(250) }}
+	}
+	logger.prune(entries)
+
+	before, _ := debugFiles(t, directory)
+	if len(before) != 3 {
+		t.Fatalf("files after the stale scan = %v, want all 3 kept", before)
+	}
+	logger.mu.Lock()
+	last := logger.lastPrune
+	logger.mu.Unlock()
+	if !last.IsZero() {
+		t.Fatalf("lastPrune = %v, want zero: the rescan request must survive", last)
+	}
+
+	logger.prune(read())
+
+	after, _ := debugFiles(t, directory)
+	var total int64
+	for _, size := range after {
+		total += size
+	}
+	if total > 250 || len(after) != 1 {
+		t.Errorf("files after the rescan = %v, want one file within the cap of 250", after)
+	}
+	logger.mu.Lock()
+	last = logger.lastPrune
+	logger.mu.Unlock()
+	if last.IsZero() {
+		t.Error("lastPrune is still zero after a completed scan")
+	}
+}

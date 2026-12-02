@@ -331,7 +331,10 @@ func (c *responseBodyCapture) capture(chunk []byte) {
 		}
 		n, err := c.file.Write(chunk)
 		c.written += int64(n)
-		if err != nil || n < len(chunk) {
+		if err == nil && n < len(chunk) {
+			err = io.ErrShortWrite // a writer that stores less must say why
+		}
+		if err != nil {
 			c.logger.log.Warn("unable to write HTTP debug body", slog.String("record", c.fileName), slog.Any("error", err))
 			c.record["body_capture_failed"] = true
 			c.failed = true
