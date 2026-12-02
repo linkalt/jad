@@ -262,3 +262,29 @@ func TestTransportBodyReadsToTheEndAndClosesTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A handler that ends because the request was cancelled after its status must not give
+// the reader a clean EOF: the body is cut short. The hook that closes the pipe is held
+// back here, so only the handler's own return can end the body.
+func TestTransportHandlerReturningOnTheCancelAfterTheStatusGivesTheCancelNotEOF(t *testing.T) {
+	transport := &Transport{
+		afterFunc: func(context.Context, func()) func() bool { return func() bool { return true } },
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		}),
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://model.invalid/", nil)
+	response, err := transport.RoundTrip(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	cancel()
+	if _, err := io.ReadAll(response.Body); !errors.Is(err, context.Canceled) {
+		t.Fatalf("read after the cancel = %v, want context.Canceled", err)
+	}
+}

@@ -27,6 +27,10 @@ type Transport struct {
 	// Logger records every handler panic with its stack: a panic after the request was
 	// cancelled reaches no caller, and the error a caller gets has no stack. Nil discards.
 	Logger *slog.Logger
+
+	// afterFunc registers the hook that closes the pipe when the request context ends. Nil
+	// uses context.AfterFunc; a test replaces it to hold that hook back.
+	afterFunc func(ctx context.Context, f func()) (stop func() bool)
 }
 
 // errHandlerPanicked ends a stream whose handler panicked.
@@ -56,6 +60,12 @@ func (t *Transport) RoundTrip(request *http.Request) (*http.Response, error) {
 					slog.String("method", request.Method), slog.String("path", request.URL.Path),
 					slog.Bool("cancelled", ctx.Err() != nil), slog.String("stack", string(debug.Stack())))
 				w.abort(fmt.Errorf("%w: %v", errHandlerPanicked, recovered))
+			}
+			// A handler that returns because the request was cancelled would end the body with
+			// EOF before the hook below closes it with the cancel: a reader would take the
+			// truncated body for a complete one. After the status, the cancel is the end.
+			if err := request.Context().Err(); err != nil && w.wroteHeader {
+				_ = w.pipe.CloseWithError(err)
 			}
 			w.finish()
 			if request.Body != nil {
@@ -93,7 +103,11 @@ func (t *Transport) RoundTrip(request *http.Request) (*http.Response, error) {
 	// request and never closes the body would leave a handler blocked in a pipe write
 	// for good: the cancel closes the write side, which unblocks the handler and gives a
 	// reader the context error, as net/http does. Close stops this hook.
-	stop := context.AfterFunc(request.Context(), func() {
+	afterFunc := t.afterFunc
+	if afterFunc == nil {
+		afterFunc = context.AfterFunc
+	}
+	stop := afterFunc(request.Context(), func() {
 		cancel()
 		_ = writer.CloseWithError(request.Context().Err())
 	})
