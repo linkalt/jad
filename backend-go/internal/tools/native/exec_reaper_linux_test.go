@@ -228,9 +228,9 @@ func TestExecReaperDescendantsBySnapshotsFindAnOrphanReparentedMidScan(t *testin
 		{self: {sleep}},
 	}
 	taken := 0
-	snapshot := func() map[int][]int {
+	snapshot := func() (map[int][]int, bool) {
 		taken++
-		return snapshots[min(taken, len(snapshots))-1]
+		return snapshots[min(taken, len(snapshots))-1], true
 	}
 	got := execReaperDescendantsFrom(self, procChildrenFromSnapshots(self, snapshot))
 	if want := []int{sleep}; !slices.Equal(got, want) {
@@ -278,9 +278,9 @@ func TestExecReaperDescendantsBySnapshotsFindAnOrphanAdoptedByANestedSubreaper(t
 		{self: {subreaper}, subreaper: {child}},
 	}
 	taken := 0
-	snapshot := func() map[int][]int {
+	snapshot := func() (map[int][]int, bool) {
 		taken++
-		return snapshots[min(taken, len(snapshots))-1]
+		return snapshots[min(taken, len(snapshots))-1], true
 	}
 	got := execReaperDescendantsFrom(self, procChildrenFromSnapshots(self, snapshot))
 	if want := []int{subreaper, parent, child}; !slices.Equal(got, want) {
@@ -307,7 +307,7 @@ func TestExecReaperDescendantsKeepsWalkingWhileTheReachedSetChanges(t *testing.T
 			if reads[b] <= 2 {
 				return []int{a}, true
 			}
-			return []int{subreaper}, true // a has exited; b was reparented to the subreaper
+			return []int{subreaper}, true // a has exited; b adopted the subreaper
 		case a:
 			if reads[a] == 1 {
 				return []int{subreaper}, true
@@ -348,7 +348,7 @@ func TestExecReaperDescendantsKeepsWalkingAfterAPassReachesFewer(t *testing.T) {
 			if reads[subreaper] == 1 {
 				return []int{parent}, true
 			}
-			return nil, true // the subreaper's child has exited
+			return nil, true // the subreaper has exited, a zombie with no children; the orphan moved to self
 		}
 		return nil, true
 	}
@@ -371,9 +371,9 @@ func TestExecReaperDescendantsBySnapshotsKeepWalkingAfterAPassReachesFewer(t *te
 		{self: {subreaper, orphan}},
 	}
 	taken := 0
-	snapshot := func() map[int][]int {
+	snapshot := func() (map[int][]int, bool) {
 		taken++
-		return snapshots[min(taken, len(snapshots))-1]
+		return snapshots[min(taken, len(snapshots))-1], true
 	}
 	got := execReaperDescendantsFrom(self, procChildrenFromSnapshots(self, snapshot))
 	if want := []int{subreaper, parent, orphan}; !slices.Equal(got, want) {
@@ -381,6 +381,96 @@ func TestExecReaperDescendantsBySnapshotsKeepWalkingAfterAPassReachesFewer(t *te
 	}
 	if taken != 4 {
 		t.Fatalf("%d snapshots, want 4: a first pass, a pass that reaches fewer, a pass that finds the orphan, a pass that finds none", taken)
+	}
+}
+
+// A snapshot taken while processes exit can be torn: a's stat is gone, so s, whose parent is
+// a, hangs off nothing, and c below it is not reached. Two such snapshots reach the same
+// processes, though c is adopted by the reaper's child r. A pass served from a torn
+// snapshot is not a stable one; the walk goes on to the snapshot that is whole.
+func TestExecReaperDescendantsBySnapshotsKeepWalkingAfterATornSnapshot(t *testing.T) {
+	const self, r, a, s, c = 1, 2, 3, 4, 5
+	snapshots := []struct {
+		parents  map[int][]int
+		complete bool
+	}{
+		{map[int][]int{self: {r}, a: {s}, s: {c}}, false}, // a's stat could not be read, s names it
+		{map[int][]int{self: {r}, s: {c}}, false},         // s's stat could not be read, c names it
+		{map[int][]int{self: {r}, r: {c}}, true},
+	}
+	taken := 0
+	snapshot := func() (map[int][]int, bool) {
+		taken++
+		got := snapshots[min(taken, len(snapshots))-1]
+		return got.parents, got.complete
+	}
+	got := execReaperDescendantsFrom(self, procChildrenFromSnapshots(self, snapshot))
+	if want := []int{r, c}; !slices.Equal(got, want) {
+		t.Fatalf("descendants %v, want %v", got, want)
+	}
+	if taken != 4 {
+		t.Fatalf("%d snapshots, want 4: two torn ones, a whole one that finds c, a whole one that finds none", taken)
+	}
+}
+
+// childrenByParent reports a snapshot as torn only when a stat that was read names a parent
+// in the listing whose own stat was not.
+func TestChildrenByParentReportsATornSnapshot(t *testing.T) {
+	stats := func(ppids map[int]int) func(int) (int, bool) {
+		return func(pid int) (int, bool) {
+			ppid, ok := ppids[pid]
+			return ppid, ok
+		}
+	}
+	tests := []struct {
+		name     string
+		pids     []int
+		ppids    map[int]int // absent: the stat could not be read
+		want     map[int][]int
+		complete bool
+	}{
+		{"every stat read", []int{1, 2, 3}, map[int]int{1: 0, 2: 1, 3: 1}, map[int][]int{0: {1}, 1: {2, 3}}, true},
+		{"a parent's stat missing", []int{2, 3}, map[int]int{3: 2}, map[int][]int{2: {3}}, false},
+		{"a parent outside the listing", []int{3}, map[int]int{3: 2}, map[int][]int{2: {3}}, true},
+		{"parent zero", []int{3}, map[int]int{3: 0}, map[int][]int{0: {3}}, true},
+		{"a child's stat missing", []int{1, 2}, map[int]int{1: 0}, map[int][]int{0: {1}}, true},
+		{"a missing stat that no one names", []int{1, 2, 3}, map[int]int{1: 0, 3: 1}, map[int][]int{0: {1}, 1: {3}}, true},
+	}
+	for _, tt := range tests {
+		got, complete := childrenByParent(tt.pids, stats(tt.ppids))
+		if complete != tt.complete || !maps.EqualFunc(got, tt.want, slices.Equal[[]int]) {
+			t.Errorf("%s: %v complete %v, want %v complete %v", tt.name, got, complete, tt.want, tt.complete)
+		}
+	}
+}
+
+// A pass that reaches the same processes as the one before and lists nothing new is not
+// stable when one of its reads failed: that process may have exited before its children
+// were read. The walk goes on, and ends at the first pass whose reads all succeeded.
+func TestExecReaperDescendantsKeepWalkingAfterAFailedRead(t *testing.T) {
+	const self, r, n = 1, 2, 3
+	reads := map[int]int{}
+	children := func(pid int) ([]int, bool) {
+		reads[pid]++
+		switch pid {
+		case self:
+			if reads[self] <= 2 {
+				return []int{r}, true
+			}
+			return []int{r, n}, true
+		case r:
+			if reads[r] == 2 {
+				return nil, false // r's children could not be read
+			}
+		}
+		return nil, true
+	}
+	got := execReaperDescendantsFrom(self, children)
+	if want := []int{r, n}; !slices.Equal(got, want) {
+		t.Fatalf("descendants %v, want %v", got, want)
+	}
+	if want := map[int]int{self: 4, r: 4, n: 2}; !maps.Equal(reads, want) {
+		t.Fatalf("reads %v, want %v: the pass with the failed read is not stable, the pass after the one that lists n is", reads, want)
 	}
 }
 

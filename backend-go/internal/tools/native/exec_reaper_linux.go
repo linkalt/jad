@@ -331,11 +331,13 @@ func signalExecReaperDescendants(child int, group bool, signal syscall.Signal) {
 // descendant a pass missed because its parent exited between two reads was reparented to its
 // nearest living ancestor that is a subreaper: the reaper, or a descendant the pass had
 // already reached. Either way it stays reachable from the reaper. When the adopter, or a
-// process on the path to it, exits during a pass, that pass reaches a different set of
-// processes than the one before, which forces a further pass within the bound. The bound
-// keeps a program that orphans children without end from holding the reaper's
-// select loop, whose force signal and kill poll must still be served; the kill poll walks
-// again every execReaperKillPoll.
+// process on the path to it, exits during a pass, that pass either reaches a different set of
+// processes than the one before or fails to read that process's children, and both force a
+// further pass within the bound. A pass that reached every process and read each one
+// completely lists every descendant that existed when it was read, apart from one forked or
+// reparented after its adopter's read. The bound keeps a program that orphans children
+// without end from holding the reaper's select loop, whose force signal and kill poll must
+// still be served; the kill poll walks again every execReaperKillPoll.
 const execReaperRereads = 4
 
 // execReaperDescendants lists this process's descendants: from the children lists of
@@ -350,21 +352,24 @@ func execReaperDescendants() []int {
 }
 
 // execReaperDescendantsFrom lists self's descendants by children, each once: a pass from self,
-// then up to execReaperRereads more, until one lists nothing new and reaches the same
-// processes as the pass before. Every pass reads the children of each process reachable from
-// self once, those listed by an earlier pass included, so a process adopted by a descendant
-// that was already listed is found too. A pass that reaches a different set of processes saw
-// an exit that may have reparented a process it did not list, so it is not a stable one.
+// then up to execReaperRereads more, until one is stable: it lists nothing new, reaches the
+// same processes as the pass before, and read every process's children (children's ok).
+// Every pass reads the children of each process reachable from self once, those listed by an
+// earlier pass included, so a process adopted by a descendant that was already listed is
+// found too. A pass that reaches other processes than the one before, or that failed a read,
+// may have missed a process reparented by an exit during it, so it is not a stable one.
 func execReaperDescendantsFrom(self int, children func(int) ([]int, bool)) []int {
 	var descendants []int
 	listed := map[int]bool{self: true}
-	pass := func() map[int]bool {
-		visited := map[int]bool{self: true}
+	pass := func() (visited map[int]bool, complete bool) {
+		visited = map[int]bool{self: true}
+		complete = true
 		pending := []int{self}
 		for len(pending) > 0 {
 			pid := pending[len(pending)-1]
 			pending = pending[:len(pending)-1]
-			list, _ := children(pid)
+			list, ok := children(pid)
+			complete = complete && ok
 			for _, child := range list {
 				if !listed[child] {
 					listed[child] = true
@@ -376,13 +381,13 @@ func execReaperDescendantsFrom(self int, children func(int) ([]int, bool)) []int
 				}
 			}
 		}
-		return visited
+		return visited, complete
 	}
-	previous := pass()
+	previous, _ := pass()
 	for range execReaperRereads {
 		found := len(descendants)
-		visited := pass()
-		if len(descendants) == found && maps.Equal(visited, previous) {
+		visited, complete := pass()
+		if len(descendants) == found && complete && maps.Equal(visited, previous) {
 			break
 		}
 		previous = visited
@@ -415,34 +420,59 @@ func procChildren(pid int) ([]int, bool) {
 	return children, read
 }
 
-// procChildrenByParent maps every process's parent in its stat line to its children.
-func procChildrenByParent() map[int][]int {
+// procChildrenByParent maps every process's parent in its stat line to its children; complete
+// is false when the snapshot is torn (see childrenByParent) or /proc cannot be listed.
+func procChildrenByParent() (children map[int][]int, complete bool) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return nil
+		return nil, false
 	}
-	children := make(map[int][]int)
+	pids := make([]int, 0, len(entries))
 	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid <= 0 {
-			continue
-		}
-		if stat, ok := readProcStat(pid); ok {
-			children[stat.ppid] = append(children[stat.ppid], pid)
+		if pid, err := strconv.Atoi(entry.Name()); err == nil && pid > 0 {
+			pids = append(pids, pid)
 		}
 	}
-	return children
+	return childrenByParent(pids, func(pid int) (int, bool) {
+		stat, ok := readProcStat(pid)
+		return stat.ppid, ok
+	})
+}
+
+// childrenByParent maps the parent that stat gives for each of pids to its children, those
+// whose stat could not be read left out. The listing and the reads are not one atomic
+// snapshot: complete is false when a stat that was read names a parent that is in pids but
+// whose own stat could not be read, since that parent's exit left its subtree unconnected
+// to the processes above it.
+func childrenByParent(pids []int, stat func(pid int) (ppid int, ok bool)) (children map[int][]int, complete bool) {
+	children = make(map[int][]int)
+	read := make(map[int]bool, len(pids))
+	for _, pid := range pids {
+		ppid, ok := stat(pid)
+		read[pid] = ok
+		if ok {
+			children[ppid] = append(children[ppid], pid)
+		}
+	}
+	for ppid := range children {
+		if ok, listed := read[ppid]; ppid != 0 && listed && !ok {
+			return children, false
+		}
+	}
+	return children, true
 }
 
 // procChildrenFromSnapshots is a children reader for execReaperDescendantsFrom over
 // snapshots: reading root's children takes a new one, so each walk and re-read sees the
-// reparenting since the last, the other reads use it.
-func procChildrenFromSnapshots(root int, snapshot func() map[int][]int) func(int) ([]int, bool) {
+// reparenting since the last, the other reads use it. A read served from a torn snapshot
+// (the snapshot's complete is false) reports ok false.
+func procChildrenFromSnapshots(root int, snapshot func() (map[int][]int, bool)) func(int) ([]int, bool) {
 	var children map[int][]int
+	complete := false
 	return func(pid int) ([]int, bool) {
 		if pid == root || children == nil {
-			children = snapshot()
+			children, complete = snapshot()
 		}
-		return children[pid], true
+		return children[pid], complete
 	}
 }
