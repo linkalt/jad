@@ -167,12 +167,14 @@ Note: benchmarks ran after the test/race runs, on an otherwise unmanaged host (n
 | `backend-go/` commits since snapshot | — | 12 (`git rev-list --count 09b5ee55..HEAD -- backend-go`) |
 | Go packages (`go list ./internal/... ./cmd/...`) | 48 | 48 |
 | Non-test `.go` files (git-tracked) | 696 | 697 |
-| Non-test `.go` LOC (`cat | wc -l`) | 165,425 | 165,887 |
+| Non-test `.go` LOC (`wc -l`) | 165,425 | 165,887 |
 | `*_test.go` files / LOC | not stated in header | 1,298 / 287,247 |
 | `Benchmark*` funcs (`^func Benchmark` in `*_test.go`) | not stated in header | 112 |
-| Functions/methods (6,146), 263 target functions, embedded scripts (7 files/426 LOC) | as stated | not re-measured in this step |
+| Non-test functions/methods (from `backend-go/`: `git ls-files '*.go' ':!*_test.go'` → `grep -c '^func '` summed over the 697 files) | 6,146 | 6,162 |
+| Non-test `FuncDecl` count (go/parser AST over the same 697 files, 0 parse errors; cross-check of the grep count) | not stated | 6,162 |
+| 263 target functions, embedded scripts (7 files/426 LOC) | as stated | not re-measured (plan-derived inventory) |
 
-Drift: +1 file, +462 LOC. The plan was not modified.
+Drift: +1 file, +462 LOC, +16 functions/methods. The plan does not state its function counting method; the grep and AST counts agree at 6,162. The plan was not modified.
 
 ## Log locations
 - `/tmp/jad_audit_base_test.log`
