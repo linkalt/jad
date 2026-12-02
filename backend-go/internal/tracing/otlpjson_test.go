@@ -275,17 +275,29 @@ func TestExportersReportPartialSuccessRejections(t *testing.T) {
 	stub := tracetest.SpanStub{Name: "x", SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}}), StartTime: time.Unix(1, 0), EndTime: time.Unix(2, 0)}
 	spans := []sdktrace.ReadOnlySpan{stub.Snapshot()}
 	metrics := otlpMetricsRequest{ResourceMetrics: []otlpResourceMetrics{{ScopeMetrics: []otlpScopeMetrics{{Metrics: []otlpMetric{{Name: "m"}}}}}}}
+	partial := func(field, count, message string) string {
+		quoted, _ := json.Marshal(message)
+		return `{"partialSuccess":{"` + field + `":` + count + `,"errorMessage":` + string(quoted) + `}}`
+	}
+	longMessage := strings.Repeat("a", partialMessageBytes+44)
+	multibyte := "a" + strings.Repeat("é", 200) // byte 256 is the second half of a rune
 	cases := []struct {
-		body    string
-		wantErr string
+		name      string
+		body      string
+		wantTrace string // the error text after "export 1 spans: ", or "" for success
+		wantData  string // the error text after "export metrics: ", or "" for success
 	}{
-		{"", ""},
-		{"{}", ""},
-		{"not json", ""},
-		{`{"partialSuccess":{}}`, ""},
-		{`{"partialSuccess":{"rejectedSpans":"0","rejectedDataPoints":0}}`, ""},
-		{`{"partialSuccess":{"rejectedSpans":"3","errorMessage":"too old"}}`, "rejectedSpans"},
-		{`{"partialSuccess":{"rejectedDataPoints":2,"errorMessage":"bad"}}`, "rejectedDataPoints"},
+		{"empty body", "", "", ""},
+		{"empty object", "{}", "", ""},
+		{"not json", "not json", "", ""},
+		{"empty partialSuccess", `{"partialSuccess":{}}`, "", ""},
+		{"zero counts", `{"partialSuccess":{"rejectedSpans":"0","rejectedDataPoints":0}}`, "", ""},
+		{"spans with message", partial("rejectedSpans", `"3"`, "too old"), "OTLP collector rejected 3 spans: too old", ""},
+		{"data points with message", partial("rejectedDataPoints", "2", "bad"), "", "OTLP collector rejected 2 data points: bad"},
+		{"no message", `{"partialSuccess":{"rejectedSpans":1,"rejectedDataPoints":"1"}}`, "OTLP collector rejected 1 spans", "OTLP collector rejected 1 data points"},
+		{"blank message", partial("rejectedSpans", "4", "  \n"), "OTLP collector rejected 4 spans", ""},
+		{"long message is capped", partial("rejectedSpans", "5", longMessage), "OTLP collector rejected 5 spans: " + longMessage[:partialMessageBytes], ""},
+		{"cap keeps runes whole", partial("rejectedDataPoints", "6", multibyte), "", "OTLP collector rejected 6 data points: a" + strings.Repeat("é", 127)},
 	}
 	for _, c := range cases {
 		url := answeringWith(t, http.StatusOK, c.body)
@@ -297,17 +309,19 @@ func TestExportersReportPartialSuccessRejections(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tracesErr, metricsErr := traces.ExportSpans(context.Background(), spans), metric.export(context.Background(), metrics)
-		for name, got := range map[string]error{"traces": tracesErr, "metrics": metricsErr} {
-			field := "rejectedSpans"
-			if name == "metrics" {
-				field = "rejectedDataPoints"
+		check := func(name, prefix, want string, got error) {
+			if want == "" {
+				if got != nil {
+					t.Errorf("%s, %s: error = %v, want success", c.name, name, got)
+				}
+				return
 			}
-			want := c.wantErr == field
-			if want != (got != nil) || (want && !strings.Contains(got.Error(), field)) {
-				t.Errorf("%s with body %q: error = %v", name, c.body, got)
+			if got == nil || got.Error() != prefix+want {
+				t.Errorf("%s, %s: error = %v, want %q", c.name, name, got, prefix+want)
 			}
 		}
+		check("traces", "export 1 spans: ", c.wantTrace, traces.ExportSpans(context.Background(), spans))
+		check("metrics", "export metrics: ", c.wantData, metric.export(context.Background(), metrics))
 	}
 }
 

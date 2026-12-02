@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -183,12 +184,35 @@ func partialRejection(answer []byte, field string) error {
 	if json.Unmarshal(partial[field], &rejected) != nil || rejected <= 0 {
 		return nil
 	}
+	noun := rejectedNouns[field]
+	if noun == "" {
+		noun = "items"
+	}
 	var message string
 	_ = json.Unmarshal(partial["errorMessage"], &message)
-	if len(message) > errorBodyBytes {
-		message = message[:errorBodyBytes]
+	message = strings.TrimSpace(truncateRunes(message, partialMessageBytes))
+	if message == "" {
+		return fmt.Errorf("OTLP collector rejected %d %s", int64(rejected), noun)
 	}
-	return fmt.Errorf("the collector rejected %d (%s): %s", int64(rejected), field, strings.TrimSpace(message))
+	return fmt.Errorf("OTLP collector rejected %d %s: %s", int64(rejected), noun, message)
+}
+
+// partialMessageBytes caps the collector's partialSuccess errorMessage kept in the error.
+const partialMessageBytes = 256
+
+// rejectedNouns names what each partialSuccess count field counts.
+var rejectedNouns = map[string]string{"rejectedSpans": "spans", "rejectedDataPoints": "data points"}
+
+// truncateRunes cuts text to at most limit bytes, backing off to a rune boundary so a
+// multi-byte character is never split.
+func truncateRunes(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+	return text[:limit]
 }
 
 // The OTLP/JSON shapes. Ids are lowercase hex and 64-bit integers are decimal strings, as
