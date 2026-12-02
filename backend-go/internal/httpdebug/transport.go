@@ -555,6 +555,12 @@ func (l *fileLogger) prune(entries []os.DirEntry) {
 	addedBefore := l.addedBytes
 	maxTotal := l.maxTotalBytes
 	l.mu.Unlock()
+	if maxTotal <= 0 {
+		// The cap was removed after the caller checked it (a later transport on this
+		// directory set 0, which keeps everything). Nothing is removed and no state is
+		// touched: the cap change already scheduled a rescan for the next capped write.
+		return
+	}
 	type kept struct {
 		name    string
 		id      int64

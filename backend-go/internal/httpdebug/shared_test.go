@@ -128,6 +128,30 @@ func TestSharedLoggerTakesTheLatestTotalCap(t *testing.T) {
 	}
 }
 
+// A cap of 0 keeps everything. When another transport on the directory sets 0 after the
+// caller decided to prune, the scan must use the cap it snapshots and remove nothing.
+func TestPruneRemovesNothingWhenTheCapWasRemovedMeanwhile(t *testing.T) {
+	directory := t.TempDir()
+	logger := pruneTransport(directory, 100, fixedResponses(10)).logger
+	for _, name := range []string{"request1", "response1.body", "response2"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(strings.Repeat("x", 200)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, _ := debugFiles(t, directory)
+
+	logger.setMaxTotalBytes(0) // the other transport, between the caller's check and the scan
+	logger.prune(entries)
+
+	if after, _ := debugFiles(t, directory); len(after) != len(before) {
+		t.Fatalf("files before %v, after %v: a prune without a cap removed files", before, after)
+	}
+}
+
 // A body file that cannot be created leaves the record without body_file, marks the
 // capture as failed and does not count bytes that were never stored.
 func TestTransportMarksAResponseBodyThatCouldNotBeStored(t *testing.T) {
