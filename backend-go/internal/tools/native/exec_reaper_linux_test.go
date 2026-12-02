@@ -7,9 +7,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -145,6 +147,97 @@ func TestSetsidChildGetsTheCallsSIGTERM(t *testing.T) {
 		t.Fatalf("result %+v after %v, want a timeout that SIGTERM alone ended", result, elapsed)
 	}
 	expectGone(t, pid, "SIGTERM")
+}
+
+// A setsid sleep whose shell exits between the walk's read of the reaper's children and its
+// read of the shell's is reparented to the reaper; the re-read lists it, once.
+func TestExecReaperDescendantsFindsAnOrphanReparentedMidWalk(t *testing.T) {
+	const self, shell, sleep = 1, 2, 3
+	reads := map[int]int{}
+	children := func(pid int) ([]int, bool) {
+		reads[pid]++
+		if pid != self {
+			return nil, true // the shell has exited; the sleep has none
+		}
+		if reads[self] == 1 {
+			return []int{shell}, true
+		}
+		return []int{shell, sleep}, true // the shell is not reaped yet
+	}
+	got := execReaperDescendantsFrom(self, children)
+	if want := []int{shell, sleep}; !slices.Equal(got, want) {
+		t.Fatalf("descendants %v, want %v", got, want)
+	}
+	if want := map[int]int{self: 3, shell: 1, sleep: 1}; !maps.Equal(reads, want) {
+		t.Fatalf("reads %v, want %v: a walk, a re-read that finds the sleep, one that finds none", reads, want)
+	}
+}
+
+// A process listed twice, under two parents or again on a re-read, is listed and walked once.
+func TestExecReaperDescendantsListsEachProcessOnce(t *testing.T) {
+	const self, first, second, shared = 1, 2, 3, 4
+	reads := map[int]int{}
+	children := func(pid int) ([]int, bool) {
+		reads[pid]++
+		switch pid {
+		case self:
+			if reads[self] == 1 {
+				return []int{first, second}, true
+			}
+			return []int{first, second, shared}, true
+		case first, second:
+			return []int{shared}, true
+		}
+		return nil, true
+	}
+	got := execReaperDescendantsFrom(self, children)
+	if want := []int{first, second, shared}; !slices.Equal(slices.Sorted(slices.Values(got)), want) {
+		t.Fatalf("descendants %v, want each of %v once", got, want)
+	}
+	if want := map[int]int{self: 2, first: 1, second: 1, shared: 1}; !maps.Equal(reads, want) {
+		t.Fatalf("reads %v, want %v", reads, want)
+	}
+}
+
+// A reaper whose every re-read finds a new child stops after execReaperRereads of them.
+func TestExecReaperDescendantsStopsAfterTheRereads(t *testing.T) {
+	const self = 1
+	selfReads := 0
+	children := func(pid int) ([]int, bool) {
+		if pid != self {
+			return nil, true
+		}
+		selfReads++
+		return []int{100 + selfReads}, true
+	}
+	got := execReaperDescendantsFrom(self, children)
+	if want := 1 + execReaperRereads; selfReads != want || len(got) != want {
+		t.Fatalf("%d reads of the reaper's children listed %v, want %d of each", selfReads, got, want)
+	}
+}
+
+// Without children lists, each read of the reaper's children takes a new snapshot of the
+// parents: a sleep listed under its shell after the shell's stat is gone is found once the
+// next snapshot shows it reparented to the reaper.
+func TestExecReaperDescendantsBySnapshotsFindAnOrphanReparentedMidScan(t *testing.T) {
+	const self, shell, sleep = 1, 2, 3
+	snapshots := []map[int][]int{
+		{shell: {sleep}},
+		{self: {sleep}},
+		{self: {sleep}},
+	}
+	taken := 0
+	snapshot := func() map[int][]int {
+		taken++
+		return snapshots[min(taken, len(snapshots))-1]
+	}
+	got := execReaperDescendantsFrom(self, procChildrenFromSnapshots(self, snapshot))
+	if want := []int{sleep}; !slices.Equal(got, want) {
+		t.Fatalf("descendants %v, want %v", got, want)
+	}
+	if taken != 3 {
+		t.Fatalf("%d snapshots, want 3: a walk, a re-read that finds the sleep, one that finds none", taken)
+	}
 }
 
 // The reaper keeps none of the call's pipes: a setsid leftover that closed them does not hold

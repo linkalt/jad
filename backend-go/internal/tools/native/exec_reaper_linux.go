@@ -326,22 +326,52 @@ func signalExecReaperDescendants(child int, group bool, signal syscall.Signal) {
 	}
 }
 
+// execReaperRereads bounds how often execReaperDescendantsFrom reads the reaper's own children
+// again after a walk. A descendant the walk missed because its parent exited between two
+// reads was reparented to the reaper, the nearest subreaper, and stays its child, so a re-read
+// finds it. The bound keeps a program that orphans children without end from holding the
+// reaper's select loop, whose force signal and kill poll must still be served; the kill poll
+// walks again every execReaperKillPoll.
+const execReaperRereads = 4
+
 // execReaperDescendants lists this process's descendants: from the children lists of
 // /proc/<pid>/task/<tid>/children, else, on a kernel without them, from every process's
 // parent in /proc/<pid>/stat.
 func execReaperDescendants() []int {
 	self := os.Getpid()
 	if _, ok := procChildren(self); !ok {
-		return procDescendantsByParent(self)
+		return execReaperDescendantsFrom(self, procChildrenFromSnapshots(self, procChildrenByParent))
 	}
+	return execReaperDescendantsFrom(self, procChildren)
+}
+
+// execReaperDescendantsFrom lists self's descendants by children, each once: a walk from self,
+// then up to execReaperRereads re-reads of self's children that walk the ones not yet listed,
+// until a re-read finds none.
+func execReaperDescendantsFrom(self int, children func(int) ([]int, bool)) []int {
 	var descendants []int
-	pending := []int{self}
-	for len(pending) > 0 {
-		pid := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		children, _ := procChildren(pid)
-		descendants = append(descendants, children...)
-		pending = append(pending, children...)
+	listed := map[int]bool{self: true}
+	walk := func(pending []int) {
+		for len(pending) > 0 {
+			pid := pending[len(pending)-1]
+			pending = pending[:len(pending)-1]
+			list, _ := children(pid)
+			for _, child := range list {
+				if !listed[child] {
+					listed[child] = true
+					descendants = append(descendants, child)
+					pending = append(pending, child)
+				}
+			}
+		}
+	}
+	walk([]int{self})
+	for range execReaperRereads {
+		found := len(descendants)
+		walk([]int{self})
+		if len(descendants) == found {
+			break
+		}
 	}
 	return descendants
 }
@@ -371,8 +401,8 @@ func procChildren(pid int) ([]int, bool) {
 	return children, read
 }
 
-// procDescendantsByParent is execReaperDescendants from the parents in every stat line.
-func procDescendantsByParent(root int) []int {
+// procChildrenByParent maps every process's parent in its stat line to its children.
+func procChildrenByParent() map[int][]int {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil
@@ -387,13 +417,18 @@ func procDescendantsByParent(root int) []int {
 			children[stat.ppid] = append(children[stat.ppid], pid)
 		}
 	}
-	var descendants []int
-	pending := []int{root}
-	for len(pending) > 0 {
-		pid := pending[len(pending)-1]
-		pending = pending[:len(pending)-1]
-		descendants = append(descendants, children[pid]...)
-		pending = append(pending, children[pid]...)
+	return children
+}
+
+// procChildrenFromSnapshots is a children reader for execReaperDescendantsFrom over
+// snapshots: reading root's children takes a new one, so each walk and re-read sees the
+// reparenting since the last, the other reads use it.
+func procChildrenFromSnapshots(root int, snapshot func() map[int][]int) func(int) ([]int, bool) {
+	var children map[int][]int
+	return func(pid int) ([]int, bool) {
+		if pid == root || children == nil {
+			children = snapshot()
+		}
+		return children[pid], true
 	}
-	return descendants
 }
