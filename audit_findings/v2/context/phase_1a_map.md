@@ -1,5 +1,6 @@
 # Phase 1a Stage 1 manifest — `AUDIT-P1a`
 
+- **Snapshot at `d56b90a1`, superseded by the fix commits `0dea2668`..`2460201f`:** line ranges and entry IDs here are pre-fix; use `code_context` for current ranges. Ids #144 and #146 have no entry (use #145 and #217).
 - Task key: `AUDIT-P1a` (code_context) | Plan: `audit_plan_backend_go.md` §5 Phase 1a | Task: AT-001
 - Commit SHA at map time: `d56b90a195ccb6d2fdb3a7bd12abe7d9afa68743` (HEAD `d56b90a1`)
 - Scope: 21 production files, 3,800 LOC, 177 functions/methods (measured; equal to plan figures 21 / 3,800 / 177)

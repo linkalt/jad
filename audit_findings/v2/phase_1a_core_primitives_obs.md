@@ -4,7 +4,7 @@
 - **Baseline Commit:** `d56b90a1` (task base; Step 0 baseline in `audit_findings/v2/00_baseline.md`)
 - **Fix commits (in order):** `0dea2668`, `058a6ef2`, `8db2016a`, `4c08daa1`, `6a3ce28a`, `c39e8d0a`, `e8081f66`, `a0c704d1`, `c6b818db`, `d000e831`, `82e125a6`, `6654b357`, `d544020b`
 - **Scope:** 14 packages, 21 production files, 3,800 LOC, 177 functions/methods (measured at `d56b90a1`, equal to the plan): `fserr`, `serverconfig`, `logging`, `cronexpr`, `sessionlock`, `sessiongate`, `interactions`, `memorytrace`, `tracing`, `httpdebug`, `inprocess`, `responses`, `outputcheck`, `privatefile`. Cross-package callers (#191–#212) were evidence only.
-- **DECISIONS.md Checked:** the records mapped as #131–#149 (notably #139/#140 tracing, #141/#142 inprocess panic paths, #144/#145 http_debug, #146 triggers/cron, #131/#147/#148 session lock, #133/#143 interaction ordering); prior audit item B-C2 (sessionlock) was not re-raised.
+- **DECISIONS.md Checked:** the records mapped as #131–#149 (notably #139/#140 tracing, #141/#142 inprocess panic paths, #145 http_debug (#144 has no entry), #217 triggers/cron (#146 has no entry), #131/#147/#148 session lock, #133/#143 interaction ordering); prior audit item B-C2 (sessionlock) was not re-raised.
 - **Severity mapping:** the Decider ledger uses High/Medium/Low; for the §7 tracker High = P1, Medium = P2, Low/Nit/Perf = P3. No P0.
 - **Summary Counts:** P0: `0` | P1: `1` | P2: `4` | P3: `14` (13 Low + 1 Perf, AF-1-18) | Decision Challenges: `1` (AF-1-20, rejected). REJECTed items (AF-1-16, 20, 21) are not counted in P1–P3.
 
@@ -15,7 +15,10 @@ After the first fix plan the user said: "fix with non blocking/ low priority fin
 - **DISCOVERY_AUDIT round 1:** slots sol (FINDINGS, 13 blocking), deepseek (FINDINGS, 1 blocking), opus (FINDINGS, 2 blocking). Verdict **3/3 FAIL**.
 - **neon dropped:** its primary `9router/gemini-4-neon-high` failed with 503/403. The fallback `omniroute/gemini-4-neon-high` was dispatched once (`tmp/AT-001/decider_audit_2.md`) and returned no handover.
 - Reports: `tmp/AT-001/audit_r1_sol.md`, `audit_r1_deepseek.md`, `audit_r1_opus.md`; synthesis in `tmp/AT-001/decider_plan_2.md`, re-plan after the user update in `tmp/AT-001/decider_plan_3.md`.
-- **VERIFICATION_AUDIT (audit round 2)** over `d56b90a1..<docs head>`: pending. Status of this phase: fixes committed, pending verification audit round 2.
+- **VERIFICATION_AUDIT round 3** (the brief calls it audit round 2) over `d56b90a1..020c9ef5`: slots deepseek PASS (0 blocking), opus FAIL (1 Medium), sol FAIL (6 Medium). Verdict **1/3 PASS, 2/3 FAIL**; neon stayed dropped. Reports: `tmp/AT-001/audit_r3_deepseek.md`, `audit_r3_opus.md`, `audit_r3_sol.md`; plan `tmp/AT-001/decider_plan_4.md`.
+- **AF-3 ledger (fixes):** AF-3-1 and AF-3-8 `ba8875d4` (cron first pass of a repeated hour; portable overflow test); AF-3-2 `232628c0` (inprocess cancel after status); AF-3-3 and AF-3-7 `1ed25381` (OTLP read bound, rune-safe refusal text, endpoint without credentials); AF-3-4/5/6 `9410ee7d` (httpdebug id seeding, rescan request kept on cap change, `body_file` wording); AF-3-9 `2460201f` (memorytrace test cleanup); AF-3-10 this docs commit.
+- **AF-3 not fixed:** AF-3-11 DEFER (darwin directory fsync, no evidence); AF-3-12/13/14 REJECT; AF-3-15 DEFER (test seams, no defect). Reasons are in `decider_plan_4.md`.
+- **Status of this phase:** fixes committed through `2460201f`; pending VERIFICATION_AUDIT round 4 over `d56b90a1..<docs head>`.
 
 ## 1. State, Lock & Boundary Map (observed)
 - Interactions: `Broker.mu` protects the single slot, its timer and the per-run Seq; `notify` runs outside `b.mu` (#16), which is why delayed events can arrive out of order at the consumer (AF-1-8, AF-1-22).
@@ -54,11 +57,11 @@ After the first fix plan the user said: "fix with non blocking/ low priority fin
 | AF-1-20 | — | cron `*/n` in a day field counts as restricted (OR rule) (decision challenge) | **REJECT**: consistent with the #146 definition (restricted = not `*`); changing it would silently change existing schedules | — |
 | AF-1-21 | Nit | `Extend` clones `pending` twice (#13) | **REJECT**: no defect | — |
 | AF-1-18 | Perf | `snapshot` holds `mu` for the whole build; `writeBodyFile` is synchronous on the request path (#4, #37) | **DEFER**: unmeasured; the rules forbid speculative optimization and the architecture is accepted (#140). A perf item, not a defect | — |
-| D7 (cross-process) | — | the server and a CLI on one profile directory can still reuse httpdebug ids | **DEFER**: the fix would change the on-disk id/file contract (#144/#145). Documented as an accepted limit in the DECISIONS `http_debug` record | — |
+| D7 (cross-process) | — | the server and a CLI on one profile directory can still reuse httpdebug ids | **DEFER**: the fix would change the on-disk id/file contract (#145). Documented as an accepted limit in the DECISIONS `http_debug` record | — |
 
 ## 4. Fix notes
 - **Decisions D6–D17** are recorded in `tmp/AT-001/decider_plan_2.md` and `decider_plan_3.md` (D6a, D11a, D16a, D17a refine D6, D11, D16, D17).
-- **DECISIONS.md** was edited in `0dea2668`/`058a6ef2` (cron DST semantics, in the #146 triggers record) and `8db2016a` (httpdebug shared logger and capture-failure behaviour, in the `http_debug` record). No new headings were added.
+- **DECISIONS.md** was edited in `0dea2668`/`058a6ef2` (cron DST semantics, in the #217 triggers record) and `8db2016a` (httpdebug shared logger and capture-failure behaviour, in the `http_debug` record). No new headings were added.
 - **`body_capture_failed` schema note:** an httpdebug record (request or response) gets `body_capture_failed: true` when its body file could not be created or fully written (`transport.go`, set in the request, response and capture paths). Such a record carries no `body_file` when the file was never created, and `body_bytes` counts only bytes actually written. A request record omits `body_bytes` when no body file was written; a response record still gets `body_bytes` (0 when the file was never created) and `body_truncated` once the body is read to EOF or closed. Pass-through of the upstream body is unchanged. This field is additive to the record JSON.
 - **privatefile (D14):** `Write` returns `ErrDirSync` (wrapped) when the directory open/sync fails after the file is in place; the two non-test callers (`remote.WriteKeyFile`, `remoteapi.WriteTokenRows`) fail on any error and were not changed. On Unix an unopenable directory after a successful write is now an error (previously ignored).
 - Goldens (`messages.jsonl`, #188/#190) and SSE payload shapes were not changed.
@@ -67,7 +70,8 @@ After the first fix plan the user said: "fix with non blocking/ low priority fin
 - Per step: `go test -race -count=1` over the affected packages, each with mutation checks of the new tests (see `tmp/AT-001/executor_handoff_*.md`).
 - **FINAL gate (Step 10):** `./.jad/exec/bash/verify-go.sh --race "./internal/cronexpr/... ./internal/triggers/... ./internal/httpdebug/... ./internal/app/... ./internal/tracing/... ./internal/httpapi/... ./internal/interactions/... ./internal/memorytrace/... ./internal/outputcheck/... ./internal/headless/... ./internal/inprocess/... ./internal/logging/... ./internal/privatefile/..."` → exit 0 (gofmt, vet, test, race, diff-check all 0; 13 packages ok) at `d544020b`.
 - Baseline before the audit: `audit_findings/v2/00_baseline.md`.
-- Pending: VERIFICATION_AUDIT round 2.
+- **Round-3 fixes:** `go test -race -count=1` per step over the affected packages, plus the race gate after Step 16 (`2460201f`); see `tmp/AT-001/executor_handoff_20.md` to `_27.md`.
+- Pending: VERIFICATION_AUDIT round 4.
 
 ## 6. Cross-Phase Seams & Phase 15 Handoff Notes
 - The AF-1-8/AF-1-22 fixes live in the `httpapi` caller (`interaction_state.go`, `registry.go`), outside the 14 packages, because the cause is the broker's notify-outside-lock contract.
