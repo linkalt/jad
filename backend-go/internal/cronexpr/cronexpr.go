@@ -168,23 +168,27 @@ func (s *Schedule) Next(after time.Time) time.Time {
 // absolute time, so Next always advances and never skips a minute that exists. When the
 // candidate wall time happens twice (the clocks went back), time.Date may return either
 // pass; forward returns the first one, so a restricted hour still fires at its first pass
-// instead of having only the suppressed second pass left. When the clocks go forward and the
-// candidate lies past that change, forward stops at the change itself: a candidate in the
-// skipped wall time is normalized to an instant after it, and the minutes between the
-// change and that instant (a gap that does not end on the hour, as in Pacific/Chatham)
-// exist and must still be seen. Next re-checks from there, so the extra step never changes
-// the result. Like firstPass, this looks at one offset change after t.
+// instead of having only the suppressed second pass left. The step to the candidate, or to
+// the next full hour when the candidate was not after t, stops at a zone change in between
+// that moves the clocks forward: the wall time skipped by the change is normalized to an
+// instant after it, and the minutes between the change and that instant (a gap that does
+// not end on the hour, as in Pacific/Chatham and America/St_Johns) exist and must still be
+// seen. Next re-checks from the change. Only minutes that exist after a forward change are
+// added; the result is unchanged elsewhere. Like firstPass, this looks at one offset change
+// after t.
 func forward(t, candidate time.Time) time.Time {
+	next := candidate
 	if candidate.After(t) {
 		if first, ok := firstPass(candidate); ok && first.After(t) {
 			return first
 		}
-		if _, change := t.ZoneBounds(); !change.IsZero() && change.Before(candidate) && zoneOffset(change) > zoneOffset(t) {
-			return change
-		}
-		return candidate
+	} else {
+		next = t.Add(time.Duration(60-t.Minute()) * time.Minute)
 	}
-	return t.Add(time.Duration(60-t.Minute()) * time.Minute)
+	if _, change := t.ZoneBounds(); !change.IsZero() && change.Before(next) && zoneOffset(change) > zoneOffset(t) {
+		return change
+	}
+	return next
 }
 
 // firstPass returns the earlier instant that reads the same on the wall clock as t, when t is

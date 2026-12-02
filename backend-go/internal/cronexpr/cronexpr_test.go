@@ -239,7 +239,8 @@ func TestNextWithHalfHourOffsets(t *testing.T) {
 	}
 }
 
-// Pacific/Chatham goes forward at 02:45 +12:45 to 03:45 +13:45 (2026-09-27, 14:00 UTC), so
+// Pacific/Chatham goes forward at 02:45 +12:45 to 03:45 +13:45 on 2026-09-27 local time
+// (2026-09-26 14:00 UTC), so
 // the skipped wall time ends in the middle of hour 3. The minutes of hour 3 that exist
 // (03:45 to 03:59) must not be skipped, while a wall time inside the gap is.
 func TestNextAfterAGapThatEndsInsideAnHour(t *testing.T) {
@@ -268,6 +269,38 @@ func TestNextAfterAGapThatEndsInsideAnHour(t *testing.T) {
 		}
 		if _, offset := got.Zone(); offset != test.offset {
 			t.Errorf("%s: offset = %d, want %d", test.expression, offset, test.offset)
+		}
+	}
+}
+
+// America/St_Johns went forward at 00:01 -03:30 to 01:01 -02:30 (2010-03-14 03:31 UTC). From
+// 03:30 UTC the wall-clock hour 1 normalizes to that same instant, so Next takes the
+// fallback step of forward; it must still stop at 03:31 UTC, where hour 1 begins to exist.
+func TestNextAfterAGapThatEndsInsideAnHourFromTheFallback(t *testing.T) {
+	stJohns := loadZone(t, "America/St_Johns")
+	after := time.Date(2010, 3, 14, 3, 29, 0, 0, time.UTC).In(stJohns)
+	for _, test := range []struct {
+		expression, want string
+	}{
+		{"30 1 * * *", "2010-03-14T01:30:00-02:30"},
+		{"1 1 * * *", "2010-03-14T01:01:00-02:30"},
+		// 01:00 is in the gap; the next one is the following day.
+		{"0 1 * * *", "2010-03-15T01:00:00-02:30"},
+	} {
+		schedule, err := Parse(test.expression)
+		if err != nil {
+			t.Fatalf("%s: %v", test.expression, err)
+		}
+		want, err := time.Parse(time.RFC3339, test.want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := nextWithin(t, schedule, after)
+		if !got.Equal(want) {
+			t.Errorf("%s after %v = %s, want %s", test.expression, after, got.Format(time.RFC3339), test.want)
+		}
+		if _, offset := got.Zone(); offset != -9000 {
+			t.Errorf("%s: offset = %d, want -9000", test.expression, offset)
 		}
 	}
 }
