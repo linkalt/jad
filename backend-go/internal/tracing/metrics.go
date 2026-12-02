@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -452,7 +451,7 @@ func (e *metricsExporter) export(ctx context.Context, request otlpMetricsRequest
 		return fmt.Errorf("export metrics: %w", err)
 	}
 	defer response.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(response.Body, answerBodyBytes))
+	answer := readAnswer(response)
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return fmt.Errorf("export metrics: the collector answered HTTP %d: %s", response.StatusCode, truncateAnswer(answer))
 	}

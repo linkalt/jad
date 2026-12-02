@@ -117,7 +117,7 @@ func (e *jsonExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnl
 		return fmt.Errorf("export %d spans: %w", len(spans), err)
 	}
 	defer response.Body.Close()
-	answer, _ := io.ReadAll(io.LimitReader(response.Body, answerBodyBytes))
+	answer := readAnswer(response)
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return fmt.Errorf("export %d spans: the collector answered HTTP %d: %s", len(spans), response.StatusCode, truncateAnswer(answer))
 	}
@@ -135,25 +135,52 @@ func refuseRedirect(*http.Request, []*http.Request) error { return http.ErrUseLa
 // Shutdown releases nothing: each export is one request.
 func (e *jsonExporter) Shutdown(context.Context) error { return nil }
 
-// answerBodyBytes bounds how much of a collector's answer is read; the rest is dropped.
+// answerBodyBytes bounds how much of a successful (2xx) collector answer is read, for its
+// partialSuccess; the rest is dropped.
 const answerBodyBytes = 64 << 10
 
-// truncateAnswer keeps the first errorBodyBytes of a refused export's answer for the error.
+// readAnswer reads the answer's body up to the bound for its status: a refusal is reported
+// with at most errorBodyBytes, so only those are read and a collector that streams on after
+// them cannot hold the export (and its shutdown budget) up; a 2xx answer keeps the larger
+// partialSuccess bound. The caller closes the body.
+func readAnswer(response *http.Response) []byte {
+	limit := int64(answerBodyBytes)
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		limit = errorBodyBytes
+	}
+	answer, _ := io.ReadAll(io.LimitReader(response.Body, limit))
+	return answer
+}
+
+// truncateAnswer keeps the first errorBodyBytes of a refused export's answer for the error,
+// cut at a rune boundary: the read bound can split a multi-byte character, whose first
+// bytes are dropped rather than shown as invalid UTF-8.
 func truncateAnswer(answer []byte) string {
 	if len(answer) > errorBodyBytes {
 		answer = answer[:errorBodyBytes]
 	}
-	return strings.TrimSpace(string(answer))
+	// Drop an incomplete rune at the end: its start is within the last utf8.UTFMax bytes.
+	text := string(answer)
+	for i := len(text) - 1; i >= 0 && i >= len(text)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(text[i]) {
+			if !utf8.FullRuneInString(text[i:]) {
+				text = text[:i]
+			}
+			break
+		}
+	}
+	return strings.TrimSpace(text)
 }
 
-// endpointForError names an endpoint in an error without its credentials: the redacted
-// form when it parsed with a host (so userinfo is separated), a placeholder otherwise (a
-// failed or opaque parse leaves the raw text, credentials included).
+// endpointForError names an endpoint in an error without any credential: scheme, host and
+// path only, since userinfo (also a username alone) and a query or fragment can carry a
+// secret, and url.URL.Redacted hides only a password. A placeholder stands in when
+// it did not parse with a host (a failed or opaque parse leaves the raw text).
 func endpointForError(parsed *url.URL, err error) string {
 	if err != nil || parsed == nil || parsed.Host == "" {
 		return "(unparseable)"
 	}
-	return parsed.Redacted()
+	return (&url.URL{Scheme: parsed.Scheme, Host: parsed.Host, Path: parsed.Path, RawPath: parsed.RawPath}).String()
 }
 
 // otlpCount is an OTLP/JSON int64: a decimal string or a number.

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -326,7 +327,10 @@ func TestExportersReportPartialSuccessRejections(t *testing.T) {
 }
 
 func TestExporterEndpointErrorsHideCredentials(t *testing.T) {
-	for _, endpoint := range []string{"ftp://user:secret@host/x", "user:secret@host", "http://user:secret@/x", "http://user:secret@host:bad"} {
+	for _, endpoint := range []string{
+		"ftp://user:secret@host/x", "user:secret@host", "http://user:secret@/x", "http://user:secret@host:bad",
+		"ftp://secret@host/x", "ftp://host/x?token=secret", "ftp://host/x#secret",
+	} {
 		_, tracesErr := newJSONExporter(endpoint, lookupFrom(nil))
 		_, metricsErr := newMetricsExporter(sessionfs.MetricsSettings{Endpoint: endpoint}, lookupFrom(nil))
 		for _, err := range []error{tracesErr, metricsErr} {
@@ -334,5 +338,134 @@ func TestExporterEndpointErrorsHideCredentials(t *testing.T) {
 				t.Errorf("endpoint %q: error = %v", endpoint, err)
 			}
 		}
+	}
+}
+
+func TestExporterEndpointErrorsNameOnlySchemeHostAndPath(t *testing.T) {
+	// pathAppended: the signal path lands in the path (no query or fragment to swallow it).
+	cases := []struct {
+		endpoint, shown string
+		pathAppended    bool
+	}{
+		{"ftp://user:secret@host:99/x", "ftp://host:99/x", true},
+		{"ftp://secret@host/x", "ftp://host/x", true},
+		{"ftp://host/x?token=secret&a=b", "ftp://host/x", false},
+		{"ftp://host/x#secret", "ftp://host/x", false},
+		{"ftp://host", "ftp://host", true},
+		{"ftp://host/a%2Fb", "ftp://host/a%2Fb", true},
+		{"user:secret@host", "(unparseable)", false},
+	}
+	for _, c := range cases {
+		_, tracesErr := newJSONExporter(c.endpoint, lookupFrom(nil))
+		_, metricsErr := newMetricsExporter(sessionfs.MetricsSettings{Endpoint: c.endpoint}, lookupFrom(nil))
+		suffix := func(path string) string {
+			if !c.pathAppended {
+				return ""
+			}
+			return path
+		}
+		wantTraces := `the OTLP traces endpoint "` + c.shown + suffix(tracesPath) + `" is not an http(s) URL`
+		wantMetrics := `server.metrics: the OTLP metrics endpoint "` + c.shown + suffix(metricsPath) + `" is not an http(s) URL`
+		if tracesErr == nil || tracesErr.Error() != wantTraces {
+			t.Errorf("traces endpoint %q: error = %v, want %q", c.endpoint, tracesErr, wantTraces)
+		}
+		if metricsErr == nil || metricsErr.Error() != wantMetrics {
+			t.Errorf("metrics endpoint %q: error = %v, want %q", c.endpoint, metricsErr, wantMetrics)
+		}
+	}
+}
+
+// refusingAfter answers status with a flushed first chunk and holds the rest of the body
+// until the test ends, like a collector that streams on after its refusal.
+func refusingAfter(t *testing.T, status int, first string) string {
+	t.Helper()
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, first)
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) }) // runs before server.Close, which waits for the handler
+	return server.URL
+}
+
+func TestExportersAnswerARefusalWithoutWaitingForTheRestOfItsBody(t *testing.T) {
+	stub := tracetest.SpanStub{Name: "x", SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}}), StartTime: time.Unix(1, 0), EndTime: time.Unix(2, 0)}
+	spans := []sdktrace.ReadOnlySpan{stub.Snapshot()}
+	metrics := otlpMetricsRequest{ResourceMetrics: []otlpResourceMetrics{{ScopeMetrics: []otlpScopeMetrics{{Metrics: []otlpMetric{{Name: "m"}}}}}}}
+	first := strings.Repeat("x", errorBodyBytes)
+	url := refusingAfter(t, http.StatusServiceUnavailable, first)
+	traces, err := newJSONExporter(url, lookupFrom(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	metric, err := newMetricsExporter(sessionfs.MetricsSettings{Endpoint: url}, lookupFrom(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exports := map[string]func(context.Context) error{
+		"traces":  func(ctx context.Context) error { return traces.ExportSpans(ctx, spans) },
+		"metrics": func(ctx context.Context) error { return metric.export(ctx, metrics) },
+	}
+	for name, export := range exports {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		done := make(chan error, 1)
+		go func() { done <- export(ctx) }()
+		select {
+		case err := <-done:
+			if err == nil || !strings.HasSuffix(err.Error(), "HTTP 503: "+first) {
+				t.Errorf("%s: error = %v, want HTTP 503 with the %d answer bytes", name, err, errorBodyBytes)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: the export still waits for the rest of a refusal's body", name)
+		}
+		cancel()
+	}
+}
+
+func TestExportersCutARefusalAtARuneBoundary(t *testing.T) {
+	stub := tracetest.SpanStub{Name: "x", SpanContext: trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}}), StartTime: time.Unix(1, 0), EndTime: time.Unix(2, 0)}
+	spans := []sdktrace.ReadOnlySpan{stub.Snapshot()}
+	metrics := otlpMetricsRequest{ResourceMetrics: []otlpResourceMetrics{{ScopeMetrics: []otlpScopeMetrics{{Metrics: []otlpMetric{{Name: "m"}}}}}}}
+	cases := []struct{ name, body, want string }{
+		{"two-byte rune cut after its first byte", strings.Repeat("a", errorBodyBytes-1) + "é", strings.Repeat("a", errorBodyBytes-1)},
+		{"four-byte rune cut after three bytes", strings.Repeat("a", errorBodyBytes-3) + "😀", strings.Repeat("a", errorBodyBytes-3)},
+		{"rune ending at the cut is kept", strings.Repeat("a", errorBodyBytes-2) + "é", strings.Repeat("a", errorBodyBytes-2) + "é"},
+		{"short answer is unchanged", " é \n", "é"},
+	}
+	for _, c := range cases {
+		url := answeringWith(t, http.StatusBadRequest, c.body)
+		traces, err := newJSONExporter(url, lookupFrom(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		metric, err := newMetricsExporter(sessionfs.MetricsSettings{Endpoint: url}, lookupFrom(nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, got := range map[string]error{
+			"traces":  traces.ExportSpans(context.Background(), spans),
+			"metrics": metric.export(context.Background(), metrics),
+		} {
+			if got == nil || !strings.HasSuffix(got.Error(), "HTTP 400: "+c.want) || !utf8.ValidString(got.Error()) {
+				t.Errorf("%s, %s: error = %q, want it to end with %q as valid UTF-8", c.name, name, got, c.want)
+			}
+		}
+	}
+}
+
+func TestTruncateAnswerCutsAtARuneBoundary(t *testing.T) {
+	long := strings.Repeat("a", errorBodyBytes-1) + "é" + "tail"
+	if got := truncateAnswer([]byte(long)); got != strings.Repeat("a", errorBodyBytes-1) {
+		t.Errorf("truncateAnswer(long) = %d bytes, want the %d bytes before the split rune", len(got), errorBodyBytes-1)
+	}
+	if got := truncateAnswer([]byte("\xff\xfe ok")); got != "\xff\xfe ok" {
+		t.Errorf("invalid bytes inside the text were changed: %q", got)
 	}
 }
