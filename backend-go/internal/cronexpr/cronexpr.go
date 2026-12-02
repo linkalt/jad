@@ -165,25 +165,40 @@ func (s *Schedule) Next(after time.Time) time.Time {
 // forward returns candidate, a wall-clock rounding of t to the start of the next month, day
 // or hour, unless time.Date normalized it back to t or before (the hour that does not exist
 // when the clocks go forward). Then it moves to the next full hour of the wall clock by
-// absolute time, so Next always advances and never skips a minute that exists.
+// absolute time, so Next always advances and never skips a minute that exists. When the
+// candidate wall time happens twice (the clocks went back), time.Date may return either
+// pass; forward returns the first one, so a restricted hour still fires at its first pass
+// instead of having only the suppressed second pass left.
 func forward(t, candidate time.Time) time.Time {
 	if candidate.After(t) {
+		if first, ok := firstPass(candidate); ok && first.After(t) {
+			return first
+		}
 		return candidate
 	}
 	return t.Add(time.Duration(60-t.Minute()) * time.Minute)
 }
 
-// repeatedWallTime reports whether t reads the same on the wall clock as an earlier instant:
-// the second pass through the hour repeated when the clocks go back. Next skips it for a
-// schedule with a restricted hour, so a time that happens twice fires once.
-func repeatedWallTime(t time.Time) bool {
+// firstPass returns the earlier instant that reads the same on the wall clock as t, when t is
+// the second pass through the hour repeated as the clocks go back.
+func firstPass(t time.Time) (time.Time, bool) {
 	_, offset := t.Zone()
 	_, before := t.Add(-24 * time.Hour).Zone()
 	if before <= offset {
-		return false
+		return t, false
 	}
-	_, earlier := t.Add(-time.Duration(before-offset) * time.Second).Zone()
-	return earlier == before
+	earlier := t.Add(-time.Duration(before-offset) * time.Second)
+	if _, got := earlier.Zone(); got != before {
+		return t, false
+	}
+	return earlier, true
+}
+
+// repeatedWallTime reports whether t is the second pass through a repeated wall time. Next
+// skips it for a schedule with a restricted hour, so a time that happens twice fires once.
+func repeatedWallTime(t time.Time) bool {
+	_, ok := firstPass(t)
+	return ok
 }
 
 func (s *Schedule) dayMatches(t time.Time) bool {

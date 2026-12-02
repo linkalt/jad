@@ -1,6 +1,8 @@
 package cronexpr
 
 import (
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -180,6 +182,37 @@ func TestNextEveryHourFiresThroughFallBack(t *testing.T) {
 	}
 }
 
+// In a zone east of UTC, time.Date can resolve a wall time of the repeated hour to its second
+// pass. A restricted hour must still fire at the first pass (Berlin 2026-10-25: 03:00 CEST
+// goes back to 02:00 CET).
+func TestNextIntoRepeatedHourFiresAtFirstPass(t *testing.T) {
+	berlin := loadZone(t, "Europe/Berlin")
+	for _, test := range []struct {
+		name, expression string
+		after            time.Time
+		want             []string
+	}{
+		{"jump from the hour before", "30 2 * * *", time.Date(2026, 10, 25, 1, 45, 0, 0, berlin),
+			[]string{"2026-10-25T02:30:00+02:00", "2026-10-26T02:30:00+01:00"}},
+		{"jump from the day before", "0 2 * * *", time.Date(2026, 10, 25, 0, 0, 0, 0, berlin),
+			[]string{"2026-10-25T02:00:00+02:00", "2026-10-26T02:00:00+01:00"}},
+		{"every hour keeps both passes", "0 * * * *", time.Date(2026, 10, 25, 1, 30, 0, 0, berlin),
+			[]string{"2026-10-25T02:00:00+02:00", "2026-10-25T02:00:00+01:00", "2026-10-25T03:00:00+01:00"}},
+	} {
+		schedule, err := Parse(test.expression)
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		got := test.after
+		for _, want := range test.want {
+			got = nextWithin(t, schedule, got)
+			if got.Format(time.RFC3339) != want {
+				t.Fatalf("%s: %s: next = %s, want %s", test.name, test.expression, got.Format(time.RFC3339), want)
+			}
+		}
+	}
+}
+
 func TestNextWithHalfHourOffsets(t *testing.T) {
 	kolkata := loadZone(t, "Asia/Kolkata")
 	schedule, err := Parse("0 * * * *")
@@ -208,7 +241,8 @@ func TestNextWithHalfHourOffsets(t *testing.T) {
 
 func TestParseFieldStepDoesNotOverflow(t *testing.T) {
 	minute := field{"minute", 0, 59}
-	for _, text := range []string{"2/9223372036854775807", "2-50/9223372036854775807"} {
+	huge := strconv.Itoa(math.MaxInt)
+	for _, text := range []string{"2/" + huge, "2-50/" + huge} {
 		got, err := parseField(text, minute)
 		if err != nil {
 			t.Fatalf("%s: %v", text, err)
