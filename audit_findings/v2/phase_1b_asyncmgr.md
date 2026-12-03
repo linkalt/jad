@@ -9,11 +9,12 @@
   - Ledger 4 (verification round 3): `f2f99c44` (AF-4-1, AF-4-2), `5bca4a4f` (AF-4-3, AF-4-4).
   - Ledger 5 (verification round 4): `6e242d6e` (AF-5-1), `c5b8ffd3` (the ledger 5 docs, Step 19).
   - Ledger 6 (verification round 5): `fe5911c7` (AF-6-1, AF-6-2, AF-6-3, Step 20), `3b88e880` (Step 21: AF-6-4 test and the ledger 6 docs).
-  - Ledger 7 (verification round 6): `2baa1a04` (AF-7-2, Step 22), `ca6f54f2` (AF-7-1, AF-7-4, AF-7-5, Step 23), then the Step 24 commit, which is the commit that contains this text (AF-7-3, AF-7-6, AF-7-7 and the ledger 7 docs).
+  - Ledger 7 (verification round 6): `2baa1a04` (AF-7-2, Step 22), `ca6f54f2` (AF-7-1, AF-7-4, AF-7-5, Step 23), then `48dd7f2e` (Step 24: AF-7-3, AF-7-6, AF-7-7 and the ledger 7 docs).
+  - Ledger 8 (verification round 7): `a2934425` (AF-8-1, Step 25), `d3c76893` (AF-8-2, AF-8-3, AF-8-4, Step 26), then the Step 27 commit, which is the commit that contains this text (the ledger 8 docs).
 - **Scope:** `internal/asyncmgr` plus the `internal/app` profile-message recovery path touched by AF-1-8 (Step 5b).
 - **Auditors:** sol and opus in the discovery round and verification rounds 1–2; sol only from verification round 3 (D35: opus was unavailable and is dropped; neon and deepseek were unavailable by the user's constraint for this task).
 - **User instruction:** audit, fix including low priority and non-blocking findings, commit, then commit the audit.
-- **Status:** the discovery round and verification rounds 1–6 are done. Verification round 6 returned FAIL (AF-7-1..7); every FIX of ledgers 1–7 is committed (AF-7-1, AF-7-4, AF-7-5 in `ca6f54f2`, AF-7-2 in `2baa1a04`, AF-7-3, AF-7-6, AF-7-7 and the ledger 7 docs in the Step 24 commit). **Still pending: verification round 7 (sol, the last allowed by D44) and Step 8, the D6 performance comparison.** The report is not final until both finish.
+- **Status:** the discovery round and verification rounds 1–7 are done. Verification round 6 returned FAIL (AF-7-1..7) and round 7 returned FAIL (AF-8-1..4); every FIX of ledgers 1–7 is committed (AF-7-1, AF-7-4, AF-7-5 in `ca6f54f2`, AF-7-2 in `2baa1a04`, AF-7-3, AF-7-6, AF-7-7 and the ledger 7 docs in `48dd7f2e`). Verification round 7 returned FAIL (AF-8-1..4); its FIXes are committed (AF-8-1 in `a2934425`, AF-8-2, AF-8-3, AF-8-4 in `d3c76893`) and the ledger 8 docs are in the Step 27 commit. **Still pending: verification round 8 (sol only, allowed by D49/D50) and Step 8, the D6 performance comparison.** The report is not final until both finish.
 
 ## Audit rounds
 Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledger 1 is the discovery round, ledger N+1 is verification round N. Audit files are `tmp/AT-002/audit_r<k>_*.md`.
@@ -24,7 +25,8 @@ Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledge
 - **VERIFICATION_AUDIT round 4** (`audit_r5_*`, sol only; the primary provider failed and the fallback `openai/terra@xhigh` ran; opus dropped, D35): ledger 5, AF-5-1; decisions D40–D41 are in `tmp/AT-002/decider_review_22.md` and `decider_review_23.md`.
 - **VERIFICATION_AUDIT round 5** (`audit_r6_sol`, sol only): verdict FAIL, ledger 6, AF-6-1..4 (2 High, 2 Medium); decisions D43–D44 are in `tmp/AT-002/decider_plan_8.md`.
 - **VERIFICATION_AUDIT round 6** (`audit_r7_sol`, sol only): verdict FAIL, ledger 7, AF-7-1..7 (1 High, 4 Medium, 2 Low); decisions D45–D48 are in `tmp/AT-002/decider_plan_9.md`.
-- **VERIFICATION_AUDIT round 7:** pending, the last round D44 allows; open accepted blockers after it return the task as BLOCKED with this ledger.
+- **VERIFICATION_AUDIT round 7** (`audit_r8_sol`, sol only): verdict FAIL, ledger 8, AF-8-1..4 (3 Medium, 1 Low); decisions D49–D50 are in `tmp/AT-002/decider_review_33.md` and `decider_plan_10.md`.
+- **VERIFICATION_AUDIT round 8:** pending (sol only, `openai/sol@high`), range `1e8b802c..` the Step 27 commit; D50 allows rounds 8 and 9, and open accepted blockers after round 9 return the task as BLOCKED with this ledger.
 - **Step 8 (D6 performance comparison):** pending, after the verification rounds pass.
 
 ## Findings and disposition (AF ledger)
@@ -165,11 +167,11 @@ Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledge
 |---|---|---|---|
 | AF-7-1 | HIGH. Stop, StopMany and cancel fan-out dispatched the driver stop by id after `mu` was released, so a handle of another owner that took the id meanwhile could be stopped by an ID-only driver, and the wait held the id, not the handle | FIX (D45): the id is pinned under the `mu` hold that authorises the target (`m.pins`); Register refuses a pinned id with the duplicate error; no manager lock is held across the driver call and a reentrant `Complete` takes no pin; the wait follows the authorised row and attempt | `ca6f54f2` |
 | AF-7-2 | MEDIUM. Reopen keeps the row pointer, so a delayed running write or read mark of the earlier attempt could hit the reopened attempt | FIX (D46): `row.attempt` is bumped by the reopen and `sameAttemptLocked` (row and attempt) replaces the bare pointer compare in MarkRunning, consume, statusRow, Stop, StopMany | `2baa1a04` |
-| AF-7-3 | MEDIUM. An explicit Wait scope kept ids only, so a same-owner handle that took an id after validation was counted pending and delivered | FIX (D48): the scope keeps the authorised row and attempt per id; `popLocked` (normal and drain paths) counts and delivers only that handle; a replaced scoped id behaves as a retired handle; unscoped Wait unchanged | Step 24 commit |
+| AF-7-3 | MEDIUM. An explicit Wait scope kept ids only, so a same-owner handle that took an id after validation was counted pending and delivered | FIX (D48): the scope keeps the authorised row and attempt per id; `popLocked` (normal and drain paths) counts and delivers only that handle; a replaced scoped id behaves as a retired handle; unscoped Wait unchanged | `48dd7f2e` |
 | AF-7-4 | MEDIUM. Stop and StopMany answered success when their own status lookup showed the handle replaced | FIX (D47): with a requested handle `statusRow` answers `ErrUnknownHandle` when the handle is no longer current; an unreadable file of a handle still current keeps the in-memory view; standalone `Status` is unchanged | `ca6f54f2` |
 | AF-7-5 | MEDIUM (LOW in effect). D43 added allocations to StopMany and to the consume that flips nothing | FIX (D45 follow-up): the authorised attempt lives in the result slot, the dispatch list is reused as the asked list, and the protect list is built only when there are flips | `ca6f54f2` |
-| AF-7-6 | LOW. `MarkRead` of an unknown or other owner's id entered `commit` and waited on `ioMu` | FIX: a `mu`-only check returns first; the owner check inside the commit stays authoritative | Step 24 commit |
-| AF-7-7 | LOW. The compact Status test changed both row and file identity, and the MarkRunning reuse test had no restart assertion | FIX (tests only): a test that keeps the row current and changes only the file's owner, kind or start; the reuse test reopens the folder and checks Bob's record | Step 24 commit |
+| AF-7-6 | LOW. `MarkRead` of an unknown or other owner's id entered `commit` and waited on `ioMu` | FIX: a `mu`-only check returns first; the owner check inside the commit stays authoritative | `48dd7f2e` |
+| AF-7-7 | LOW. The compact Status test changed both row and file identity, and the MarkRunning reuse test had no restart assertion | FIX (tests only): a test that keeps the row current and changes only the file's owner, kind or start; the reuse test reopens the folder and checks Bob's record | `48dd7f2e` |
 
 ### Decisions of round 7
 - **D45:** a driver stop sent after `mu` is released is pinned: the id cannot be registered again while the call runs. The pin blocks reuse of the id; it does not defer the forget of the row.
@@ -181,8 +183,27 @@ Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledge
 - AF-7-3: `TestScopedWaitDoesNotTakeAHandleThatReplacedItsScope` (six cases: pass, timeout drain and release drain, each with the replacement live or ended) failed in all six cases against the old `wait.go` and passes now.
 - AF-7-7: mutation checks removing the owner, kind or start comparison in `statusRow` are each CAUGHT by `TestStatusOfACompactRowIgnoresAFileOfAnotherGeneration`.
 
+### Result
+- Verification round 7 over `1e8b802c..48dd7f2e` returned FAIL: 3 blocking findings and 1 low note, ledger 8 below.
+
+## Round 8 ledger (VERIFICATION_AUDIT round 7, sol only)
+| AF | Finding | Disposition | FIX SHA |
+|---|---|---|---|
+| AF-8-1 | MEDIUM. A stop pinned for one attempt could stop its reopened successor: `ReopenRecoveredQueued` did not check the D45 pin | FIX: `reopenableLocked` refuses while `m.pins[id] > 0` with the temporary `ErrStopInFlight` (never waits on the pin); app recovery keeps the durable queued record on it, as for a capacity refusal (D19) | `a2934425` |
+| AF-8-2 | MEDIUM. `MarkRead` rebuilt `(row, attempt)` inside the commit, so a reopen or re-register between its check and the commit made the identity guard compare the successor with itself and mark it read | FIX: `MarkRead` captures `(row, attempt)` in the same `mu` hold as its owner and unread check and passes it to `consume`; the owner check in the commit stays authoritative | `d3c76893` |
+| AF-8-3 | MEDIUM. `statusRow` re-checked identity only when the Detailer text was live, so Stop or StopMany answered success after a replacement when the Detailer text was empty | FIX: with a requested handle the identity is re-checked after any Detailer call; standalone `Status` is unchanged | `d3c76893` |
+| AF-8-4 | LOW. The scoped-Wait identity cases each used a different row pointer | FIX (tests only): an in-place reopen variant (queued and re-ended) for the six cases | `d3c76893` |
+
+### Decisions of round 8
+- **D49:** the user wrote "continue" after the round 7 BLOCKED, which is the authorisation that `decider_review_33.md` asked for.
+- **D50:** following D44, rounds 8 and 9 are allowed; the circuit breaker applies at the end of round 9.
+- **AF-8-1 behaviour note:** a reopen that meets a pinned id now fails with `ErrStopInFlight`; the record is unchanged and a later start may retry.
+
+### Test notes (round 8)
+- Each FIX has regression tests, and the mutation checks of the Step 25 and Step 26 handovers were CAUGHT.
+
 ### Pending
-- Verification round 7 (sol, the last allowed) over `1e8b802c` to the Step 24 commit, and Step 8 (D6 performance comparison). The Performance section below stays empty until Step 8.
+- Verification round 8 (sol only) over `1e8b802c` to the Step 27 commit, delta `48dd7f2e` to it, and Step 8 (D6 performance comparison). The Performance section below stays empty until Step 8.
 
 ## Known limits
 - **Cross-process takeover (D11):** after AF-1-4 (D10) a peer re-reads the record and judges liveness on the record's server. The window between that read and the write that follows is not closed: the package takes no cross-process lock by design, and the same-instant duplicate-delivery trade-off is already accepted. This is a known limit (DEFER).
