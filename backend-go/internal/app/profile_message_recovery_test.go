@@ -196,6 +196,67 @@ func TestQueuedProfileMessageIsSentAgainUnderItsHandleAfterARestart(t *testing.T
 	}
 }
 
+// A start whose async folder has no free handle slot for a queued message's handle keeps the
+// message, as it keeps one whose handle another server owns: the reopen's capacity refusal is
+// not a lost handle, and the next start can retry it. The first message takes the one slot (its
+// run is held in flight), so the second is refused, kept in the queue and left as the close did.
+func TestQueuedProfileMessageIsKeptWhenItsHandleCannotBeReopenedForCapacity(t *testing.T) {
+	f := newLayoutFixture(t)
+	f.overwrite(t, "tools/coding/none.json", `{"native":{"profile_message":{},"async":{}},"mcp":{}}`)
+	awaitStartRecovery(t, f)
+	caller := newRestartCaller(t, f)
+	store := queueStore(t, f, "review/reviewer")
+	release, err := f.service.resolver.LockSession(context.Background(), "local:demo", "review/reviewer", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handles := []string{caller.send(t, "alpha-1 please"), caller.send(t, "alpha-2 please")}
+	f.service.Close()
+	release()
+	if files := recordFiles(t, store.dir); len(files) != 2 {
+		t.Fatalf("the close must keep both queued messages: %v", files)
+	}
+
+	// One live handle at most from now on; the first run in flight holds it.
+	f.overwrite(t, "tools/coding/none.json", `{"native":{"profile_message":{},"async":{"max_handles":1}},"mcp":{}}`)
+	f.mu.Lock()
+	f.hold, f.reached = true, make(chan struct{}, 8)
+	reached := f.reached
+	f.mu.Unlock()
+	f.startService(t, nil)
+	awaitStartRecovery(t, f)
+	select {
+	case <-reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the reopened message never reached the target")
+	}
+
+	again := newRestartCaller(t, f)
+	// The close stopped both handles (ReasonShutdown): the refused one is as the close left it.
+	var refused []string
+	for _, id := range handles {
+		if entry := again.status(id); entry.State == asyncmgr.StateStopped && entry.Reason == asyncmgr.ReasonShutdown {
+			refused = append(refused, id)
+		}
+	}
+	if len(refused) != 1 {
+		t.Fatalf("handles %v: want exactly one refused and still as the close left it, got %v", handles, refused)
+	}
+	// The sent message's run is in flight, so its record is gone; only the refused one is left.
+	records, _, err := store.List()
+	if err != nil || len(records) != 1 || records[0].HandleID != refused[0] {
+		t.Fatalf("records = %+v, %v; want the refused message's record kept", records, err)
+	}
+	// A later scan, the next start's, refuses it again for the same reason and still keeps it.
+	report, err := f.service.resolver.RecoverQueuedProfileMessages(context.Background())
+	if err != nil || report.QueuedKept != 1 || report.QueuedDropped != 0 || report.QueuedRedispatched != 0 {
+		t.Fatalf("report = %+v, %v; want the message kept and nothing dropped", report, err)
+	}
+	if n := len(recordFiles(t, store.dir)); n != 1 {
+		t.Fatalf("%d records after the second scan, want 1", n)
+	}
+}
+
 // saveQueued writes a record into the target's durable queue, as a server that stopped left it.
 func saveQueued(t *testing.T, f *layoutFixture, caller, target, message string, depth int, mutate func(*persistedQueuedProfileMessage)) (*profileMessageQueueStore, persistedQueuedProfileMessage) {
 	t.Helper()

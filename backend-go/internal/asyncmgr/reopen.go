@@ -19,7 +19,7 @@ var ErrNotReopenable = errors.New("handle did not end by a restart or the server
 // then reports its run and end as for a new handle (MarkRunning, Complete). Every other handle is
 // refused: an unknown one (ErrUnknownHandle), another owner's or kind's (ErrNotReopenable), a
 // live one (ErrForeignHandle when another running server owns it, else ErrNotReopenable), and
-// one that ended any other way (ErrNotReopenable). One that would pass the live-handle caps is
+// one that ended any other way (ErrNotReopenable). One that would exceed the live-handle caps is
 // refused as Register is (a *CapacityError, errors.Is ErrCapacity), and stays as it was. A
 // closed manager reopens none (ErrClosed).
 // Recover itself still ends every such handle as lost at Open; only this call reopens one.

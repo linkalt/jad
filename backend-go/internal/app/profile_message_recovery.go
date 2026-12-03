@@ -153,9 +153,9 @@ func (r *Resolver) recoverQueuedRecord(ctx context.Context, store *profileMessag
 // or starts as a new message does, and, when an async handle carried it, under that same handle,
 // reopened (native.AsyncHost.ResumeProfileMessage). An expired message, a record that cannot be
 // rebuilt (its sandbox confinement lost, say) and a start that fails delete the record and send
-// nothing; a handle another running server owns, or whose folder does not open, keeps it. A
-// handle the caller's settings no longer say how to open is left as the restart ended it, and the
-// message is sent without it.
+// nothing; a handle another running server owns, whose folder does not open, or that the
+// live-handle caps refuse, keeps it. A handle the caller's settings no longer say how to open is
+// left as the restart ended it, and the message is sent without it.
 func (r *Resolver) redispatchQueued(ctx context.Context, store *profileMessageQueueStore, record persistedQueuedProfileMessage, caller *sessionfs.SessionConfig, scan *queuedRecoveryScan, report *StorageRecoveryReport) {
 	timeout, queueWait, ok := queuedRemaining(record, time.Now())
 	if !ok {
@@ -181,6 +181,12 @@ func (r *Resolver) redispatchQueued(ctx context.Context, store *profileMessageQu
 		if errors.Is(err, native.ErrHandleNotResumed) {
 			if errors.Is(err, asyncmgr.ErrForeignHandle) || errors.Is(err, asyncmgr.ErrClosed) {
 				r.logger.Warn("queued profile message kept: its handle is not this server's to reopen", "record", record.ID, "handle", record.HandleID, "error", err)
+				report.QueuedKept++
+				return
+			}
+			if errors.Is(err, asyncmgr.ErrCapacity) {
+				// A refused reopen leaves the handle and its record as they are: the next start retries.
+				r.logger.Warn("queued profile message kept: the async handle cap is reached", "record", record.ID, "handle", record.HandleID, "error", err)
 				report.QueuedKept++
 				return
 			}
