@@ -1,8 +1,10 @@
 package asyncmgr
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -346,5 +348,54 @@ func TestAnIDListedByTheIndexFoundAtOpenIsRefusedAfterItsHandleIsForgotten(t *te
 	err := f.m.Register(Registration{ID: "x", Owner: "Bob", Kind: "fake"})
 	if err == nil || !strings.Contains(err.Error(), `save async index before reusing id "x"`) {
 		t.Fatalf("Register(x) = %v, want the index refusal: the index at Open lists x", err)
+	}
+}
+
+// logHook is a logger whose handler runs fn for every record: a test reaches into Open while
+// recover is running, after it has read index.json and before its own final index write.
+type logHook struct {
+	slog.Handler
+	fn func(msg string)
+}
+
+func (h logHook) Enabled(context.Context, slog.Level) bool { return true }
+func (h logHook) Handle(_ context.Context, r slog.Record) error {
+	h.fn(r.Message)
+	return nil
+}
+
+// Open's own final index write may fail. The row recovered from the index found at Open is then
+// still listed by that index on disk, so once the handle is forgotten the id stays refused.
+func TestAnIDListedByTheIndexFoundAtOpenStaysRefusedWhenOpensOwnIndexWriteFails(t *testing.T) {
+	f := newFixture(t, slowIndex)
+	f.start(t, "Alice", "x")
+	f.start(t, "Alice", "y")
+	f.finish(t, "x", Result{Summary: "alice result"})
+	f.finish(t, "y", Result{Summary: "alice result"})
+	f.m.Close() // the final index lists x and y, both unread
+	if err := os.Remove(filepath.Join(f.dir, "y.json")); err != nil {
+		t.Fatal(err)
+	}
+	blocked := false
+	f.opts.Server = ServerID{PID: 200, Start: 200}
+	f.opts.Logger = slog.New(logHook{Handler: slog.DiscardHandler, fn: func(msg string) {
+		// recover drops y (its record is gone) after it has read the index: from here on the
+		// folder cannot take a new index.json, so Open's final write fails.
+		if !blocked && strings.Contains(msg, "unreadable") {
+			blocked = true
+			blockIndex(t, f)
+		}
+	}})
+	f.open(t)
+	if !blocked {
+		t.Fatal("recover did not drop y after reading the index")
+	}
+	if info, err := os.Stat(filepath.Join(f.dir, indexFile)); err != nil || !info.IsDir() {
+		t.Fatalf("index.json = %v, %v, want the blocking folder (Open's write must have failed)", info, err)
+	}
+	f.m.DeleteOwnersWithPrefix("Alice", "test")
+	err := f.m.Register(Registration{ID: "x", Owner: "Bob", Kind: "fake"})
+	if err == nil || !strings.Contains(err.Error(), `save async index before reusing id "x"`) {
+		t.Fatalf("Register(x) = %v, want the index refusal: the index found at Open lists it", err)
 	}
 }
