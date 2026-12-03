@@ -73,6 +73,14 @@ func (m *Manager) recover() error {
 				loaded = append(loaded, m.adopt(rec))
 			}
 		}
+		// The index on disk is snapshot 1: it lists every id it holds, whichever handle's row
+		// the id has now, so forgetting such a row keeps the id unindexed until a write.
+		m.snapSeq, m.okSeq = 1, 1
+		for _, ir := range indexed {
+			if r := m.rows[ir.ID]; r != nil {
+				r.firstSnap = 1
+			}
+		}
 	} else {
 		for _, id := range names {
 			if rec, err := m.readRecord(id); err == nil {

@@ -131,7 +131,7 @@ Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledge
 ### Decisions of round 5
 - **D40 (a):** `forgetLocked` records the id in an `unindexed` set; `indexBody` snapshots it under the same `mu` hold as the rows, and clears it per snapshot only after a successful write (a closed manager or a failed write clears nothing). Register checks the set under ioMu+mu; if the id is there it drops both locks, runs `settleIndexFor` (indexMu, drain, unlock, dirty re-check), retakes ioMu then mu and loops. A closed manager reports false so ErrClosed still wins. Lock order is unchanged and no I/O runs under `mu`; an id never forgotten costs one map lookup.
 - **D40 (b):** on the index-ok, non-compact path recover checks identity (owner, kind, `StartedAt.Equal`) and adopts the record whole; `rec.ID` is already enforced by `readRecord`. The compact branch is unchanged (D8).
-- **D40a-note (deviations):** the refusal error is a plain `fmt.Errorf` without `%w` (the index write error is only logged, so there is no sentinel). `unindexed` grows only while index writes keep failing, bounded by churn.
+- **D40a-note (deviations):** the refusal error is a plain `fmt.Errorf` without `%w` (the index write error is only logged, so there is no sentinel). `unindexed` grew while index writes kept failing, bounded by churn; superseded by AF-10-1 (step 30): it now holds only ids that a written index or the snapshot being written lists (per-row first-snapshot number, `okSeq`/`inflight`), so it is bounded by the published index size.
 - **D41:** this report carries the Round 5 ledger and the residuals below.
 
 ### Residuals of round 5 (DEFER, under D11 and D25)

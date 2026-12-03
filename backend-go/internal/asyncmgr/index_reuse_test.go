@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -205,6 +206,7 @@ func TestAnIndexWriteClearsOnlyTheIDsForgottenBeforeItsRowsWereRead(t *testing.T
 	f.start(t, "A2", "b")
 	f.finish(t, "a", Result{})
 	f.finish(t, "b", Result{})
+	f.m.flushIndexNow() // both handles are listed by the index on disk
 	f.m.DeleteOwnersWithPrefix("A1", "test")
 	body, forgotten, ok := f.m.indexBody()
 	if !ok {
@@ -220,5 +222,129 @@ func TestAnIndexWriteClearsOnlyTheIDsForgottenBeforeItsRowsWereRead(t *testing.T
 	f.m.mu.Unlock()
 	if a || !b {
 		t.Fatalf("unindexed after the write: a = %v, b = %v, want a cleared and b kept", a, b)
+	}
+}
+
+// blockIndex makes every later write of index.json fail (a non-empty folder of that name stops
+// the rename) and returns the function that lifts the block.
+func blockIndex(t *testing.T, f *fixture) (unblock func()) {
+	t.Helper()
+	index := filepath.Join(f.dir, indexFile)
+	if err := os.Remove(index); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(index, "blocker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.RemoveAll(index); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (f *fixture) unindexedIDs() map[string]uint64 {
+	f.m.mu.Lock()
+	defer f.m.mu.Unlock()
+	out := make(map[string]uint64, len(f.m.unindexed))
+	for id, n := range f.m.unindexed {
+		out[id] = n
+	}
+	return out
+}
+
+// While index writes keep failing, ids that no index ever listed leave nothing in the reuse guard
+// (AT-002 AF-10-1); an id a written index lists stays refused until a write succeeds.
+func TestUnindexedStaysBoundedByThePublishedIndexWhileWritesFail(t *testing.T) {
+	f := newFixture(t, slowIndex)
+	f.start(t, "Alice", "pub")
+	f.finish(t, "pub", Result{Summary: "alice result"})
+	f.m.flushIndexNow() // the published index lists pub (and nothing else)
+	f.m.DeleteOwnersWithPrefix("Alice", "test")
+	unblock := blockIndex(t, f)
+	for i := 0; i < 200; i++ {
+		id := "fresh" + strings.Repeat("x", i%7) + string(rune('a'+i%26)) + strconv.Itoa(i)
+		f.start(t, "Bob", id)
+		f.finish(t, id, Result{})
+		f.m.flushIndexNow() // fails: the snapshot lists the handle, the disk does not
+		f.m.DeleteOwnersWithPrefix("Bob", "test")
+		if got := f.unindexedIDs(); len(got) != 1 {
+			t.Fatalf("round %d: unindexed = %v, want only the published id", i, got)
+		}
+	}
+	if _, ok := f.unindexedIDs()["pub"]; !ok {
+		t.Fatalf("unindexed = %v, want the published id kept", f.unindexedIDs())
+	}
+	err := f.m.Register(Registration{ID: "pub", Owner: "Bob", Kind: "fake"})
+	if err == nil || !strings.Contains(err.Error(), `save async index before reusing id "pub"`) {
+		t.Fatalf("Register(pub) = %v, want the index refusal", err)
+	}
+	// A never listed id is free at once, with the index still unwritable.
+	if err := f.m.Register(Registration{ID: "fresh0", Owner: "Bob", Kind: "fake"}); err != nil {
+		t.Fatalf("Register(fresh0) = %v, want it free: no index listed it", err)
+	}
+	unblock()
+	if err := f.m.Register(Registration{ID: "pub", Owner: "Bob", Kind: "fake"}); err != nil {
+		t.Fatalf("Register(pub) after the index could be written = %v", err)
+	}
+	if got := f.unindexedIDs(); len(got) != 0 {
+		t.Fatalf("unindexed = %v after the write, want none", got)
+	}
+}
+
+// A handle forgotten between the read of an index snapshot and the end of its write may be listed
+// by that file: the id stays refused when the write succeeds and is not kept when it fails.
+func TestAHandleForgottenWhileAnIndexSnapshotIsInFlight(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		fail     bool
+		wantKept bool
+	}{{"write succeeds", false, true}, {"write fails", true, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, slowIndex)
+			f.start(t, "Alice", "x")
+			f.finish(t, "x", Result{})
+			body, forgotten, ok := f.m.indexBody() // snapshot in flight, lists x
+			if !ok {
+				t.Fatal("indexBody failed")
+			}
+			f.m.DeleteOwnersWithPrefix("Alice", "test")
+			if got := f.unindexedIDs(); len(got) != 1 {
+				t.Fatalf("unindexed = %v, want x while its snapshot is in flight", got)
+			}
+			if tc.fail {
+				blockIndex(t, f)
+			}
+			f.m.ioMu.Lock()
+			f.m.writeIndexBodyIOLocked(body, forgotten)
+			f.m.ioMu.Unlock()
+			if _, kept := f.unindexedIDs()["x"]; kept != tc.wantKept {
+				t.Fatalf("x unindexed = %v after the write (failed = %v), want %v", kept, tc.fail, tc.wantKept)
+			}
+		})
+	}
+}
+
+// The index found at Open is a published index: a handle opened from it and then forgotten keeps
+// its id refused while index writes fail.
+func TestAnIDListedByTheIndexFoundAtOpenIsRefusedAfterItsHandleIsForgotten(t *testing.T) {
+	f := newFixture(t, slowIndex)
+	f.start(t, "Alice", "x")
+	f.finish(t, "x", Result{Summary: "alice result"})
+	f.m.Close() // the final index lists x
+	f.crashAndRestartAs(t, 200)
+	// Open's own final index write may fail too, so the row must already be marked as listed by
+	// the index it was opened from (snapshot 1), not only by that later snapshot.
+	f.m.mu.Lock()
+	first := f.m.rows["x"].firstSnap
+	f.m.mu.Unlock()
+	if first != 1 {
+		t.Fatalf("firstSnap of a row opened from the index = %d, want 1", first)
+	}
+	blockIndex(t, f)
+	f.m.DeleteOwnersWithPrefix("Alice", "test")
+	err := f.m.Register(Registration{ID: "x", Owner: "Bob", Kind: "fake"})
+	if err == nil || !strings.Contains(err.Error(), `save async index before reusing id "x"`) {
+		t.Fatalf("Register(x) = %v, want the index refusal: the index at Open lists x", err)
 	}
 }

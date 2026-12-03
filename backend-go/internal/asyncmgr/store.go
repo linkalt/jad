@@ -255,8 +255,15 @@ func (m *Manager) flushIndexIOLocked() {
 // forgotten (m.unindexed) at the moment its rows were read: the body lists none of them.
 func (m *Manager) indexBody() ([]byte, []string, bool) {
 	m.mu.Lock()
+	// This read is snapshot snapSeq: the rows it lists are first listed by it unless an earlier
+	// snapshot listed them, and it is the one in flight until its write ends (finishSnapshot).
+	m.snapSeq++
+	m.inflight = m.snapSeq
 	rows := make([]indexRow, 0, len(m.rows))
 	for _, r := range m.rows {
+		if r.firstSnap == 0 {
+			r.firstSnap = m.snapSeq
+		}
 		rows = append(rows, rowIndex(r))
 	}
 	var forgotten []string
@@ -270,10 +277,12 @@ func (m *Manager) indexBody() ([]byte, []string, bool) {
 	sortIndexRows(rows)
 	raw, err := json.Marshal(rows)
 	if err != nil {
+		m.finishSnapshot(false, nil)
 		return nil, nil, false
 	}
 	body, err := json.Marshal(indexFileBody{Version: indexVersion, Sum: checksum(raw), Rows: raw})
 	if err != nil {
+		m.finishSnapshot(false, nil)
 		return nil, nil, false
 	}
 	return append(body, '\n'), forgotten, true
@@ -284,20 +293,38 @@ func (m *Manager) indexBody() ([]byte, []string, bool) {
 // forgotten after that read stays unindexed, and a failed write or a shut folder clears none.
 func (m *Manager) writeIndexBodyIOLocked(body []byte, forgotten []string) {
 	if m.ioClosed {
+		m.finishSnapshot(false, nil)
 		return
 	}
 	if err := writeFileAtomic(filepath.Join(m.dir, indexFile), body); err != nil {
 		m.opts.Logger.Warn("async index not saved; it is rebuilt at the next start", "error", err)
+		m.finishSnapshot(false, nil)
 		return
 	}
-	if len(forgotten) == 0 {
-		return
-	}
+	m.finishSnapshot(true, forgotten)
+}
+
+// finishSnapshot ends the snapshot in flight (indexBody), whose write succeeded or not; it is
+// called without mu, by the one writer that holds indexMu. A written snapshot is now the
+// index on disk and frees the ids that were forgotten before its rows were read. After a
+// failed write the disk still holds the older index, so an id noted only because of this
+// snapshot (first listed by it) was never published and is dropped from unindexed.
+func (m *Manager) finishSnapshot(written bool, forgotten []string) {
 	m.mu.Lock()
-	for _, id := range forgotten {
-		delete(m.unindexed, id)
+	defer m.mu.Unlock()
+	if written {
+		m.okSeq = max(m.okSeq, m.inflight)
+		for _, id := range forgotten {
+			delete(m.unindexed, id)
+		}
+	} else {
+		for id, first := range m.unindexed {
+			if first > m.okSeq {
+				delete(m.unindexed, id)
+			}
+		}
 	}
-	m.mu.Unlock()
+	m.inflight = 0
 }
 
 func checksum(raw []byte) string {

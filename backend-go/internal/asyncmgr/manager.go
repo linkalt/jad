@@ -47,7 +47,11 @@ type row struct {
 	// its pointer) is the same across a reopen, but the handle is a new attempt whose state and
 	// signal are not those a caller authorised before (AT-002 D46). Guarded by mu.
 	attempt uint64
-	rec     *Record
+	// firstSnap (guarded by mu) is the number of the first index snapshot (indexBody) that read
+	// this row, 0 before any: every later snapshot lists it too while it lives. It tells
+	// forgetLocked whether a written or in-flight index lists the handle (Manager.unindexed).
+	firstSnap uint64
+	rec       *Record
 	// ref is the record's Ref (its result file), kept while the row lives so the removal of
 	// the record can retire the file (SetOnRetire) and ActiveRefs can name it.
 	ref string
@@ -180,9 +184,18 @@ type Manager struct {
 	foreignN atomic.Int32
 	// unindexed (guarded by mu) holds the ids of rows forgotten that no successful index write
 	// has yet replaced: index.json may still list an older handle under such an id, so Register
-	// does not reuse it before one has (forgetLocked adds; a successful index write removes the
-	// ids that were forgotten before its rows were read, see indexBody).
-	unindexed map[string]struct{}
+	// does not reuse it before one has (a successful index write removes the ids that were
+	// forgotten before its rows were read, see indexBody). Only an id that a written index, or
+	// the snapshot being written, lists is added (forgetLocked), so a handle that was never
+	// listed leaves nothing behind however long index writes fail; the value is the number of
+	// the first snapshot that read the row, which a failed write uses to drop what it did not
+	// publish (finishSnapshot).
+	unindexed map[string]uint64
+	// snapSeq numbers the index snapshots in the order their rows were read (the index found
+	// at Open is number 1), okSeq is the latest one written successfully, and inflight the one
+	// read and not yet written, 0 when none. Index writers hold indexMu, so one is in flight at
+	// most. All guarded by mu.
+	snapSeq, okSeq, inflight uint64
 	// pins (guarded by mu) counts the driver stop calls in flight per handle id (dispatchStop): the
 	// driver is asked by id, so while one runs the id cannot name another handle, and Register
 	// refuses it (AT-002 D45).
@@ -221,7 +234,7 @@ func Open(opts Options) (*Manager, error) {
 	m := &Manager{
 		opts: opts, cfg: opts.Config, dir: opts.Dir,
 		rows: map[string]*row{}, owners: map[string]*ownerStats{},
-		drivers: map[Kind]Driver{}, changed: make(chan struct{}), foreign: map[string]ServerID{}, unindexed: map[string]struct{}{}, pins: map[string]int{},
+		drivers: map[Kind]Driver{}, changed: make(chan struct{}), foreign: map[string]ServerID{}, unindexed: map[string]uint64{}, pins: map[string]int{},
 		closeDone: make(chan struct{}),
 	}
 	if err := m.recover(); err != nil {
@@ -336,12 +349,19 @@ func (m *Manager) addRowLocked(r *row) {
 
 // forgetLocked drops r, and its foreign cache entry with it: a handle registered later under
 // the same id is this server's own, whatever server the forgotten one was cached for. The id
-// is also noted as unindexed until an index write that no longer lists r has succeeded.
+// is also noted as unindexed, when a written index or the one being written lists r, until an
+// index write that no longer lists r has succeeded.
 func (m *Manager) forgetLocked(r *row) {
 	m.untrack(r)
 	m.changedLocked(r.owner)
 	delete(m.rows, r.id)
-	m.unindexed[r.id] = struct{}{}
+	if r.firstSnap != 0 && r.firstSnap <= max(m.okSeq, m.inflight) {
+		// r lived until now, so every snapshot from firstSnap on lists it: the index on disk
+		// (okSeq) or the one being written (inflight) is one of them.
+		if _, noted := m.unindexed[r.id]; !noted {
+			m.unindexed[r.id] = r.firstSnap
+		}
+	}
 	if _, foreign := m.foreign[r.id]; foreign {
 		delete(m.foreign, r.id)
 		m.foreignN.Store(int32(len(m.foreign)))
