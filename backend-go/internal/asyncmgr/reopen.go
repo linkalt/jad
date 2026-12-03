@@ -107,6 +107,8 @@ func (m *Manager) reopenRecoveredQueued(id, owner string, kind Kind) error {
 	}
 	m.mutateLocked(r, func(r *row) {
 		r.state, r.ok, r.changed, r.unread, r.after, r.progress = StateQueued, false, now, false, endKeep, nil
+		// The same row is a new attempt: calls that authorised the earlier one must not act on it.
+		r.attempt++
 	})
 	r.ref = ""
 	r.rec = &reopened

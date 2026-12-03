@@ -43,7 +43,11 @@ type row struct {
 	unread, overflow bool
 	finishing        bool
 	after            endAction
-	rec              *Record
+	// attempt counts the times ReopenRecoveredQueued reopened this row in place: the row (and
+	// its pointer) is the same across a reopen, but the handle is a new attempt whose state and
+	// signal are not those a caller authorised before (AT-002 D46). Guarded by mu.
+	attempt uint64
+	rec     *Record
 	// ref is the record's Ref (its result file), kept while the row lives so the removal of
 	// the record can retire the file (SetOnRetire) and ActiveRefs can name it.
 	ref string
@@ -53,6 +57,19 @@ type row struct {
 	// lineage is Registration.Lineage and key Registration.Key; a recovered row has neither.
 	lineage []string
 	key     string
+}
+
+// rowAttempt is the handle a caller authorised under mu and acts on after it released mu: the row
+// and its attempt (AT-002 D46). The id alone, or the row pointer alone, is not enough: the id may
+// be forgotten and registered again, and a reopen puts the same row back to queued as a new attempt.
+type rowAttempt struct {
+	r       *row
+	attempt uint64
+}
+
+// sameAttemptLocked reports whether ra is still the handle the manager holds under its id.
+func (m *Manager) sameAttemptLocked(ra rowAttempt) bool {
+	return ra.r != nil && m.rows[ra.r.id] == ra.r && ra.r.attempt == ra.attempt
 }
 
 // endAction says what happens to a handle's signal when its end arrives after a user
@@ -504,6 +521,7 @@ func (m *Manager) MarkRunning(id string) {
 		m.mu.Unlock()
 		return
 	}
+	ra := rowAttempt{r, r.attempt}
 	m.mutateLocked(r, func(r *row) { r.state = StateRunning })
 	if r.rec == nil {
 		// A live row keeps its record; with none there is nothing to write.
@@ -518,12 +536,13 @@ func (m *Manager) MarkRunning(id string) {
 	}
 	// Complete may have run in the gap above and written a terminal record; the write is
 	// skipped then. skip runs under ioMu, so Complete's write cannot land between the re-check and this write.
-	// It is skipped too when the row is no longer r: the id was forgotten and registered again
-	// in the gap, and rec is the old generation's record, which must not replace the new one.
+	// It is skipped too when the handle is no longer the attempt that was authorised: the id was
+	// forgotten and registered again in the gap, or the row was reopened in place (a new
+	// attempt), and rec is the old attempt's record, which must not replace the new one.
 	_ = m.writeRecordUnless(rec, func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		return m.rows[id] != r || r.state.Terminal() || r.finishing
+		return !m.sameAttemptLocked(ra) || r.state.Terminal() || r.finishing
 	})
 }
 
