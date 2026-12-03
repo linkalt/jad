@@ -312,7 +312,13 @@ func TestAReopenIsRefusedWhileAStopOfTheHandleIsInFlight(t *testing.T) {
 		defer close(stopped)
 		f.m.Stop(background, "Alice", "x", "model")
 	}()
-	<-inCall
+	select {
+	case <-inCall:
+	case <-stopped:
+		t.Fatal("Stop returned without asking the driver to stop the handle")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the driver was never asked to stop the handle")
+	}
 	// Attempt A ends (a server close) while the driver call is still running.
 	f.finish(t, "x", Result{State: StateLost, Reason: ReasonShutdown})
 	before := recordBytes(t, f, "x")
@@ -335,7 +341,11 @@ func TestAReopenIsRefusedWhileAStopOfTheHandleIsInFlight(t *testing.T) {
 		t.Fatalf("Status after the refusal = %+v, %v, want the handle still lost", e, err)
 	}
 	open()
-	<-stopped
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Stop did not return after the driver call was released")
+	}
 	if err := f.m.ReopenRecoveredQueued("x", "Alice", "fake"); err != nil {
 		t.Fatalf("ReopenRecoveredQueued after the stop returned = %v", err)
 	}

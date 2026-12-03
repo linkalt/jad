@@ -59,7 +59,7 @@ func fitEntry(e Entry, budget int) Entry {
 	if encodedSize(e) <= budget {
 		return e
 	}
-	if encodedSize(e) > budget && e.ConfigNote != "" {
+	if e.ConfigNote != "" {
 		e.ConfigNote, e.Cut = "", true
 	}
 	if encodedSize(e) > budget && e.ResumedFrom != "" {
