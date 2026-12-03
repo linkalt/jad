@@ -109,6 +109,12 @@ type Manager struct {
 	// the in-memory change and before its files are written, with ioMu held (so it must not
 	// write files). Nil in production.
 	beforeCommitWrite func()
+	// beforeIndexSchedule is a test-only hook. It runs in writeIndex after the closed check
+	// and before flushMu is taken, with no lock held. Nil in production.
+	beforeIndexSchedule func()
+	// closeDone is closed when the first Close has finished (its final index is written and
+	// the folder is shut); a repeat or concurrent Close waits on it.
+	closeDone chan struct{}
 	// indexMu and indexDirty coalesce index.json rewrites (see writeIndex).
 	indexMu    sync.Mutex
 	indexDirty atomic.Bool
@@ -173,6 +179,7 @@ func Open(opts Options) (*Manager, error) {
 		opts: opts, cfg: opts.Config, dir: opts.Dir,
 		rows: map[string]*row{}, owners: map[string]*ownerStats{},
 		drivers: map[Kind]Driver{}, changed: make(chan struct{}), foreign: map[string]ServerID{},
+		closeDone: make(chan struct{}),
 	}
 	if err := m.recover(); err != nil {
 		return nil, err
@@ -778,19 +785,23 @@ func (m *Manager) Close() { m.CloseWithin(0) }
 
 // CloseWithin is Close for a caller that knows some drivers need longer than StopWait to
 // report a stop (a child killed only when its kill grace ends): it waits up to the longer of
-// StopWait and longest.
+// StopWait and longest. A repeat or concurrent call waits for the first one to finish, so
+// that when any Close returns the final index is written and the folder is shut; it must
+// therefore not be made from a driver's Stop, which the first call waits on.
 func (m *Manager) CloseWithin(longest time.Duration) {
 	type target struct {
-		driver Driver
-		id     string
+		driver  Driver
+		id, key string
 	}
 	var targets []target
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
+		<-m.closeDone
 		return
 	}
 	m.closed = true
+	defer close(m.closeDone)
 	if m.peerTimer != nil && m.peerTimer.Stop() {
 		m.peerChecks.Done()
 	}
@@ -800,14 +811,14 @@ func (m *Manager) CloseWithin(longest time.Duration) {
 	// stop wait.
 	own := m.ownLiveLocked()
 	for _, id := range own {
-		if d := m.drivers[m.rows[id].kind]; d != nil {
-			targets = append(targets, target{d, id})
+		if r := m.rows[id]; m.drivers[r.kind] != nil {
+			targets = append(targets, target{m.drivers[r.kind], id, r.key})
 		}
 	}
 	m.notifyLocked()
 	m.mu.Unlock()
 	for _, t := range targets {
-		t.driver.Stop(t.id, ReasonShutdown)
+		stopHandle(t.driver, t.id, t.key, ReasonShutdown)
 	}
 	m.mu.Lock()
 	writing := m.completing > 0

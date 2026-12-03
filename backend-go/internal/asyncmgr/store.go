@@ -176,7 +176,17 @@ func (m *Manager) writeIndex() {
 		m.flushIndexNow()
 		return
 	}
+	if m.beforeIndexSchedule != nil {
+		m.beforeIndexSchedule()
+	}
 	m.flushMu.Lock()
+	// shutFiles sets indexClosed before it clears the timer under flushMu, so the check
+	// made here, under flushMu, decides: a timer armed after that clearing would outlive Close.
+	if m.indexClosed.Load() {
+		m.flushMu.Unlock()
+		m.flushIndexNow()
+		return
+	}
 	defer m.flushMu.Unlock()
 	if m.flushTimer != nil {
 		return

@@ -111,6 +111,7 @@ func (f *fixture) abandon() {
 	m.notifyLocked()
 	m.mu.Unlock()
 	m.shutFiles()
+	close(m.closeDone)
 }
 
 func (f *fixture) start(t *testing.T, owner, id string) {
