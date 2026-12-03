@@ -92,3 +92,53 @@ After the first fix plan the user said: "fix with non blocking/ low priority fin
 - The AF-1-8/AF-1-22 fixes live in the `httpapi` caller (`interaction_state.go`, `registry.go`), outside the 14 packages, because the cause is the broker's notify-outside-lock contract.
 - `privatefile.ErrDirSync` is a new exported sentinel; later phases touching remote key/token writers (Phase 12c) may choose to treat it as written-but-not-durable.
 - Cross-process httpdebug id collisions (D7) and AF-1-18 are carried to Phase 15 as open items.
+
+## Performance vs baseline (T-109)
+
+Closes the plan §6 step 5 gap: AT-001 ran race gates but no before/after benchmarks.
+
+**Method.** Baseline = AT-001 base `d56b90a1` (detached worktree under `/tmp`, removed afterwards), measured A/B in the same session on the same host against HEAD `1d2878f0`; base and head runs alternate per benchmark group. `-run '^$' -benchmem -count=10`, medians of 10 (no benchstat installed). Host: AMD Ryzen 5 3600, `nproc`=12, go1.27.4 linux/amd64, load average 0.3–0.9 before/after. `00_baseline.md` medians (other session/host state) are a secondary reference only. Raw outputs: `tmp/T-109/bench/` (not committed).
+
+**Commands** (from `backend-go/`, each in base and head tree):
+- `go test -run '^$' -bench 'BenchmarkAcquire(Uncontended|Waiters)' -benchmem -count=10 ./internal/sessionlock` (unchanged package, control). `BenchmarkAcquireWakeLatencyJittered` was excluded: it did not finish within 60 s in either tree (pre-existing, identical code), so it cannot be sampled.
+- `go test -run '^$' -bench '^(BenchmarkStreamEventPipeline|BenchmarkPublishFanOut)$' -benchmem -count=10 ./internal/httpapi`
+- `go test -run '^$' -bench 'Interaction|Registry|RunRoute' -benchmem -count=10 ./internal/httpapi`
+- Benchmarks listed in the eight other changed packages (`cronexpr httpdebug inprocess logging memorytrace outputcheck privatefile tracing`): none exist (`-list '^Benchmark'` empty for each).
+- `git diff --stat d56b90a1..1d2878f0` on `transcript`, `session`, `tools/native`, `app`: empty, so the other core baseline packages are unchanged.
+
+**Results** (median base → head; ns/op, B/op, allocs/op):
+
+| Benchmark | ns/op | B/op | allocs/op |
+|---|---|---|---|
+| sessionlock AcquireUncontended | 6264 → 6183 (-1.3%) | 720 → 720 | 9 → 9 |
+| sessionlock AcquireWaiters/1 | 15.52 ms → 15.35 ms (-1.1%) | 55 → 54 | 0 → 0 |
+| sessionlock AcquireWaiters/4 | 23.50 ms → 22.64 ms (-3.7%) | 68 → 68 | 0 → 0 |
+| sessionlock AcquireWaiters/16 | 40.22 ms → 44.32 ms (+10.2%, flag) | 96 → 121 (+25%, flag) | 0 → 0 |
+| httpapi StreamEventPipeline/0 | 4926 → 4874 (-1.1%) | 1660 → 1659 | 24 → 24 |
+| httpapi StreamEventPipeline/20 | 7313 → 7828 (+7.0%, note) | 7561 → 7562 | 24 → 24 |
+| httpapi StreamEventPipeline/100 | 16212 → 16698 (+3.0%) | 28754 → 28757 | 24 → 24 |
+| httpapi PublishFanOut/1 | 1402 → 1418 (+1.1%) | 341 → 341 | 12 → 12 |
+| httpapi PublishFanOut/10 | 2937 → 3113 (+6.0%, note) | 996 → 998 | 15 → 15 |
+| httpapi PublishFanOut/100 | 19754 → 20367 (+3.1%) | 7366 → 7335 | 78 → 78 |
+| httpapi RunLockWaitDuringInteractionPublish/spilled-1MB | 1.060 ms → 1.059 ms | 1321006 → 1345208 (+1.8%) | 9 → 9 |
+| httpapi RunLockWaitDuringInteractionPublish/spilled-8MB | 1.059 ms → 1.059 ms | 1392298 → 1392750 | 1 → 1 |
+| httpapi RunRouteStreamingDeltas/200 | 6.09 ms → 6.05 ms (-0.5%) | 3896283 → 3897208 | 23068 → 23070 |
+| httpapi RunRouteStreamingDeltas/2000 | 48.97 ms → 50.60 ms (+3.3%) | 34571054 → 34579616 | 217710 → 217723 |
+
+**Flags and re-run (rule: allocs any increase; B/op > +2%; ns/op ≤5% noise, 5–10% note, >10% flag).** Only `sessionlock AcquireWaiters/16` crossed a flag threshold. That package has no diff in the range, so the delta can only be noise. Re-run interleaved base/head, 4 × 5 = 20 samples each: ns/op 44.94 ms → 44.61 ms (-0.7%), B/op 124.5 → 141 (0 allocs/op both). The timing delta did not reproduce; the B/op figure is an amortised per-op value of a parked-waiter benchmark and swings run to run between 80 and 142 in both trees. Not a regression. The two 'note' rows (StreamEventPipeline/20 +7.0%, PublishFanOut/10 +6.0%) have identical B/op and allocs/op and their neighbouring sub-benchmarks (0/100 parts, 1/100 subscribers) are within noise, so they are treated as noise. No allocs/op increase anywhere; no ratio near the plan §2 P1 threshold (>2x).
+
+**Hot-path review of the 11 changed production files** (`git diff d56b90a1..1d2878f0`):
+
+| File | Runs per request / turn / stream event? | Delta | Benchmark coverage |
+|---|---|---|---|
+| `httpapi/interaction_state.go`, `httpapi/registry.go` | Per interaction announce/clear/extend notification (not per stream delta) | One `uint64` compare and `max` under the existing run mutex; one field in the run struct; no new allocation, lock or goroutine | `RunLockWaitDuringInteractionPublish` (no change), `RunRouteStreamingDeltas`, `PublishFanOut` |
+| `inprocess/transport.go` | Per in-process request | One `context.AfterFunc` registration per request with a status (one closure + registration, cancelled on `Close`), plus a context error check at handler return | none (no benchmark in the package); cost is bounded per request, not per body chunk |
+| `httpdebug/transport.go` | Per outbound HTTP request, only when debug capture is enabled | Bounded write queue, tracked-byte accounting, prune with interval, body-file bookkeeping: extra mutex/atomic work and disk I/O off the request path (writer goroutine) | none; opt-in debug feature |
+| `tracing/metrics.go`, `tracing/otlpjson.go` | Per export (periodic push / span batch), not per request | Redirect refusal, bounded answer read, partial-success parsing, tick context; one-time or per-export | none; export cost dominated by network |
+| `logging/logging.go` | Once at startup | One extra `Stat` | n/a |
+| `memorytrace/trace.go` | Debug trace line only | `Println` → `Fprintln(os.Stderr)` | n/a |
+| `outputcheck/outputcheck.go` | Per structured-output check (per turn at most) | One `json.Valid` only when the body contains a fence marker | none; no hot loop |
+| `privatefile/privatefile.go` | Per key/token write (admin/CLI) | Extra temp-file and directory sync calls | none; cold path |
+| `cronexpr/cronexpr.go` | Per schedule parse and next-run computation (trigger scheduling, not per request) | DST handling and search bound; at most a few extra time computations | none; cold path |
+
+**Verdict.** No confirmed regression. The measured hot paths (`httpapi` stream pipeline, publish fan-out, run route, interaction publish) show unchanged allocs/op and timings within noise. The changed per-request code that no benchmark covers (`inprocess` and `httpdebug` transports) adds bounded per-request work, with no per-chunk cost. No follow-up fix is required; an `inprocess` request microbenchmark could be added later if that transport becomes hot (reported, not planned).
