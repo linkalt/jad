@@ -56,6 +56,9 @@ func encodedSize(v any) int {
 // alone can still exceed budget: the one place a response can overshoot, which the delivery
 // of a signal allows (popLocked).
 func fitEntry(e Entry, budget int) Entry {
+	if encodedSize(e) <= budget {
+		return e
+	}
 	if encodedSize(e) > budget && e.ConfigNote != "" {
 		e.ConfigNote, e.Cut = "", true
 	}

@@ -3,6 +3,7 @@ package asyncmgr
 import (
 	"bytes"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 )
@@ -296,6 +297,11 @@ func TestAReopenIsRefusedWhileAStopOfTheHandleIsInFlight(t *testing.T) {
 	f, d := idOnlyFixture(t)
 	f.registerQueued(t, "Alice", "x")
 	inCall, release := make(chan struct{}), make(chan struct{})
+	// The gate is released once, by a cleanup too, so a failing assert never leaves the stop
+	// goroutine parked in the driver call.
+	var once sync.Once
+	open := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(open)
 	d.onStop = func(string) {
 		d.onStop = nil
 		close(inCall)
@@ -310,8 +316,17 @@ func TestAReopenIsRefusedWhileAStopOfTheHandleIsInFlight(t *testing.T) {
 	// Attempt A ends (a server close) while the driver call is still running.
 	f.finish(t, "x", Result{State: StateLost, Reason: ReasonShutdown})
 	before := recordBytes(t, f, "x")
-	if err := f.m.ReopenRecoveredQueued("x", "Alice", "fake"); !errors.Is(err, ErrStopInFlight) {
-		t.Fatalf("ReopenRecoveredQueued with a stop in flight = %v, want ErrStopInFlight", err)
+	// The refused reopen runs apart and is bounded: a reopen that waits on the stop pin fails the
+	// test here instead of hanging it.
+	refused := make(chan error, 1)
+	go func() { refused <- f.m.ReopenRecoveredQueued("x", "Alice", "fake") }()
+	select {
+	case err := <-refused:
+		if !errors.Is(err, ErrStopInFlight) {
+			t.Fatalf("ReopenRecoveredQueued with a stop in flight = %v, want ErrStopInFlight", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reopen waited on the stop pin")
 	}
 	if after := recordBytes(t, f, "x"); !bytes.Equal(before, after) {
 		t.Fatalf("the refused reopen changed the record:\nbefore %s\nafter  %s", before, after)
@@ -319,7 +334,7 @@ func TestAReopenIsRefusedWhileAStopOfTheHandleIsInFlight(t *testing.T) {
 	if e, err := f.m.Status("Alice", "x"); err != nil || e.State != StateLost {
 		t.Fatalf("Status after the refusal = %+v, %v, want the handle still lost", e, err)
 	}
-	close(release)
+	open()
 	<-stopped
 	if err := f.m.ReopenRecoveredQueued("x", "Alice", "fake"); err != nil {
 		t.Fatalf("ReopenRecoveredQueued after the stop returned = %v", err)
