@@ -234,50 +234,70 @@ func (m *Manager) drainIndexLocked() {
 }
 
 func (m *Manager) flushIndex() {
-	body, ok := m.indexBody()
+	body, forgotten, ok := m.indexBody()
 	if !ok {
 		return
 	}
 	m.ioMu.Lock()
-	m.writeIndexBodyIOLocked(body)
+	m.writeIndexBodyIOLocked(body, forgotten)
 	m.ioMu.Unlock()
 }
 
 // flushIndexIOLocked reads the rows and writes the index for a caller that holds ioMu
 // (Close's final index), so no change can fall between the read and the write.
 func (m *Manager) flushIndexIOLocked() {
-	if body, ok := m.indexBody(); ok {
-		m.writeIndexBodyIOLocked(body)
+	if body, forgotten, ok := m.indexBody(); ok {
+		m.writeIndexBodyIOLocked(body, forgotten)
 	}
 }
 
-// indexBody is the content of index.json for the current rows.
-func (m *Manager) indexBody() ([]byte, bool) {
+// indexBody is the content of index.json for the current rows, with the ids that were
+// forgotten (m.unindexed) at the moment its rows were read: the body lists none of them.
+func (m *Manager) indexBody() ([]byte, []string, bool) {
 	m.mu.Lock()
 	rows := make([]indexRow, 0, len(m.rows))
 	for _, r := range m.rows {
 		rows = append(rows, rowIndex(r))
 	}
+	var forgotten []string
+	if len(m.unindexed) > 0 {
+		forgotten = make([]string, 0, len(m.unindexed))
+		for id := range m.unindexed {
+			forgotten = append(forgotten, id)
+		}
+	}
 	m.mu.Unlock()
 	sortIndexRows(rows)
 	raw, err := json.Marshal(rows)
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
 	body, err := json.Marshal(indexFileBody{Version: indexVersion, Sum: checksum(raw), Rows: raw})
 	if err != nil {
-		return nil, false
+		return nil, nil, false
 	}
-	return append(body, '\n'), true
+	return append(body, '\n'), forgotten, true
 }
 
-func (m *Manager) writeIndexBodyIOLocked(body []byte) {
+// writeIndexBodyIOLocked writes body for a caller that holds ioMu. Once the file is written,
+// the ids that were forgotten when the body's rows were read (indexBody) may be reused; an id
+// forgotten after that read stays unindexed, and a failed write or a shut folder clears none.
+func (m *Manager) writeIndexBodyIOLocked(body []byte, forgotten []string) {
 	if m.ioClosed {
 		return
 	}
 	if err := writeFileAtomic(filepath.Join(m.dir, indexFile), body); err != nil {
 		m.opts.Logger.Warn("async index not saved; it is rebuilt at the next start", "error", err)
+		return
 	}
+	if len(forgotten) == 0 {
+		return
+	}
+	m.mu.Lock()
+	for _, id := range forgotten {
+		delete(m.unindexed, id)
+	}
+	m.mu.Unlock()
 }
 
 func checksum(raw []byte) string {

@@ -41,6 +41,14 @@ func (m *Manager) recover() error {
 				m.opts.Logger.Warn("async record unreadable; dropped", "handle", ir.ID, "error", err)
 				continue
 			}
+			// The index may list an older handle of this id (forgotten, then reused, before the
+			// delayed index write): that row's owner, kind and start are not this record's, and
+			// the record is adopted whole as for a name the index does not know.
+			if rec.Owner != ir.Owner || rec.Kind != ir.Kind || !rec.StartedAt.Equal(ir.Started) {
+				m.opts.Logger.Warn("async index row describes another handle of the id; the record is used", "handle", ir.ID, "index_owner", ir.Owner, "record_owner", rec.Owner)
+				loaded = append(loaded, m.adopt(rec))
+				continue
+			}
 			// A full record outranks the delayed index, including its state and signal: the
 			// record is written before the index, so a crash in between leaves the index behind.
 			r.state, r.ok, r.unread, r.overflow = rec.State, rec.OK, rec.Unread, rec.Overflow

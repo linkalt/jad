@@ -85,8 +85,9 @@ type Manager struct {
 	// ioMu serializes file writes. Lock order: indexMu, ioMu, then mu. Nothing takes ioMu
 	// while holding mu, and nothing takes indexMu (other than with TryLock) while holding
 	// ioMu. A change whose files must match it (commit, Complete, Register) holds ioMu from
-	// the in-memory change until its files are written. Only shutFiles and
-	// ReopenRecoveredQueued take indexMu with a blocking Lock (both before ioMu).
+	// the in-memory change until its files are written. Only shutFiles,
+	// ReopenRecoveredQueued and Register's index barrier (settleIndexFor) take indexMu with a
+	// blocking Lock (all before ioMu, and Register's with no lock held).
 	ioMu sync.Mutex
 	// ioClosed (guarded by ioMu) is set by Close once the final index is written; later
 	// record, removal and index writes are skipped so nothing touches the folder after Close.
@@ -154,6 +155,11 @@ type Manager struct {
 	// (endDeadForeign) cost nothing when there are none.
 	foreign  map[string]ServerID
 	foreignN atomic.Int32
+	// unindexed (guarded by mu) holds the ids of rows forgotten that no successful index write
+	// has yet replaced: index.json may still list an older handle under such an id, so Register
+	// does not reuse it before one has (forgetLocked adds; a successful index write removes the
+	// ids that were forgotten before its rows were read, see indexBody).
+	unindexed map[string]struct{}
 	// peerTimer (guarded by mu) is the pending check of those servers (peer_check_ms), nil
 	// when none is scheduled; peerChecks counts the scheduled and running checks, which
 	// Close waits for before it writes the final index.
@@ -188,7 +194,7 @@ func Open(opts Options) (*Manager, error) {
 	m := &Manager{
 		opts: opts, cfg: opts.Config, dir: opts.Dir,
 		rows: map[string]*row{}, owners: map[string]*ownerStats{},
-		drivers: map[Kind]Driver{}, changed: make(chan struct{}), foreign: map[string]ServerID{},
+		drivers: map[Kind]Driver{}, changed: make(chan struct{}), foreign: map[string]ServerID{}, unindexed: map[string]struct{}{},
 		closeDone: make(chan struct{}),
 	}
 	if err := m.recover(); err != nil {
@@ -302,11 +308,13 @@ func (m *Manager) addRowLocked(r *row) {
 }
 
 // forgetLocked drops r, and its foreign cache entry with it: a handle registered later under
-// the same id is this server's own, whatever server the forgotten one was cached for.
+// the same id is this server's own, whatever server the forgotten one was cached for. The id
+// is also noted as unindexed until an index write that no longer lists r has succeeded.
 func (m *Manager) forgetLocked(r *row) {
 	m.untrack(r)
 	m.changedLocked(r.owner)
 	delete(m.rows, r.id)
+	m.unindexed[r.id] = struct{}{}
 	if _, foreign := m.foreign[r.id]; foreign {
 		delete(m.foreign, r.id)
 		m.foreignN.Store(int32(len(m.foreign)))
@@ -319,6 +327,32 @@ func (m *Manager) forgetLocked(r *row) {
 func (m *Manager) notifyLocked() {
 	close(m.changed)
 	m.changed = make(chan struct{})
+}
+
+// unindexedLocked reports whether id was forgotten and index.json may still list it. A closed
+// manager reports false: Register then refuses with ErrClosed and the files are shut.
+func (m *Manager) unindexedLocked(id string) bool {
+	_, ok := m.unindexed[id]
+	return ok && !m.closed
+}
+
+// settleIndexFor writes the index for Register of an id that may still be listed in it, and
+// fails when that write did not take the id off the list. It must be called with no lock held.
+func (m *Manager) settleIndexFor(id string) error {
+	m.indexMu.Lock()
+	m.indexDirty.Store(true)
+	m.drainIndexLocked()
+	m.indexMu.Unlock()
+	if m.indexDirty.Load() {
+		m.flushIndexNow()
+	}
+	m.mu.Lock()
+	pending := m.unindexedLocked(id)
+	m.mu.Unlock()
+	if pending {
+		return fmt.Errorf("save async index before reusing id %q: index.json could not be rewritten", id)
+	}
+	return nil
 }
 
 // capacityLocked refuses (a *CapacityError) one more live handle of owner when the owner's
@@ -336,7 +370,10 @@ func (m *Manager) capacityLocked(owner string) error {
 
 // Register starts tracking a handle. It fails with a *CapacityError (errors.Is
 // ErrCapacity) when the owner or the server is at its live-handle cap; terminal and unread
-// handles never count.
+// handles never count. An id that was forgotten (pruned, removed, or its handle failed to be
+// saved) since the last index write is registered again only after the index has been rewritten
+// without it, so a crash cannot pair an old index row with the new handle's record; when that
+// write fails the call returns an error and registers nothing.
 func (m *Manager) Register(reg Registration) error {
 	m.endDeadForeign()
 	if !idPattern.MatchString(reg.ID) || reg.ID == indexName {
@@ -366,6 +403,19 @@ func (m *Manager) Register(reg Registration) error {
 		m.mu.Unlock()
 		m.ioMu.Unlock()
 		return err
+	}
+	// An id forgotten since the last index write may still be listed in index.json for the
+	// older handle: its row would be joined with this handle's record after a crash. The
+	// index is written first, outside ioMu (the lock order of its writers); an id never
+	// forgotten costs a map lookup only.
+	for m.unindexedLocked(reg.ID) {
+		m.mu.Unlock()
+		m.ioMu.Unlock()
+		if err := m.settleIndexFor(reg.ID); err != nil {
+			return err
+		}
+		m.ioMu.Lock()
+		m.mu.Lock()
 	}
 	switch {
 	case m.closed:

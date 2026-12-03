@@ -1,0 +1,220 @@
+package asyncmgr
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// requireOnlyBobOwnsTheID checks that the handle id belongs to Bob alone: Alice, whose older
+// handle of that id is long gone, cannot see, wait for or count it, and Bob sees his result.
+func requireOnlyBobOwnsTheID(t *testing.T, f *fixture, id, when string) {
+	t.Helper()
+	if e, err := f.m.Status("Alice", id); !errors.Is(err, ErrUnknownHandle) {
+		t.Fatalf("%s: Status(Alice, %s) = %+v, %v, want ErrUnknownHandle", when, id, e, err)
+	}
+	res, err := f.m.Wait(background, "Alice", nil, 0)
+	if err != nil || len(res.Signals) != 0 || res.Pending != 0 {
+		t.Fatalf("%s: Wait(Alice) = %+v, %v, want nothing", when, res, err)
+	}
+	if c := f.m.Counts("Alice"); c.Total != 0 || c.Unread != 0 || c.Active != 0 {
+		t.Fatalf("%s: Counts(Alice) = %+v, want zero", when, c)
+	}
+	e, err := f.m.Status("Bob", id)
+	if err != nil || e.State != StateDone || !e.OK || e.Summary != "bob result" {
+		t.Fatalf("%s: Status(Bob, %s) = %+v, %v, want done with Bob's result", when, id, e, err)
+	}
+	if c := f.m.Counts("Bob"); c.Total != 1 || c.Unread != 1 || c.Active != 0 {
+		t.Fatalf("%s: Counts(Bob) = %+v, want one unread handle", when, c)
+	}
+}
+
+// crashAndRestartAs opens the folder again as a new server without closing the old manager,
+// the way a restart after a crash does.
+func (f *fixture) crashAndRestartAs(t *testing.T, pid int) {
+	t.Helper()
+	f.opts.Server = ServerID{PID: pid, Start: uint64(pid)}
+	f.open(t)
+}
+
+// Alice's handle x is on disk in index.json (flushed), then forgotten, and Bob registers and
+// ends the same id before the delayed index write; the server then crashes. The index row of
+// Alice's older handle must not be joined with Bob's record (AT-002 D40).
+func TestAForgottenIDReusedBeforeTheIndexWriteIsNotAlicesAfterACrash(t *testing.T) {
+	cases := []struct {
+		name string
+		// ready ends Alice's handle and decides what her flushed index row says.
+		ready  func(t *testing.T, f *fixture)
+		unread bool
+	}{
+		{"unread row", func(t *testing.T, f *fixture) {}, true},
+		{"compact read row", func(t *testing.T, f *fixture) {
+			if res, err := f.m.Wait(background, "Alice", nil, 0); err != nil || len(res.Signals) != 1 {
+				t.Fatalf("Wait(Alice) = %+v, %v, want her signal", res, err)
+			}
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, slowIndex)
+			f.start(t, "Alice", "x")
+			f.finish(t, "x", Result{Summary: "alice result"})
+			tc.ready(t, f)
+			f.m.flushIndexNow()
+			rows, ok := f.m.readIndex()
+			if !ok || len(rows) != 1 || rows[0].Owner != "Alice" || rows[0].Unread != tc.unread {
+				t.Fatalf("flushed index = %+v, %v, want Alice's row with unread %v", rows, ok, tc.unread)
+			}
+			if n := f.m.DeleteOwnersWithPrefix("Alice", "test"); n != 0 {
+				t.Fatalf("DeleteOwnersWithPrefix stopped %d, want 0 (her handle had ended)", n)
+			}
+			f.start(t, "Bob", "x")
+			f.finish(t, "x", Result{Summary: "bob result"})
+			// Crash: the delayed index write never ran, so a stale row may still be listed.
+			f.crashAndRestartAs(t, 200)
+			requireOnlyBobOwnsTheID(t, f, "x", "after the first restart")
+			f.m.Close()
+			f.crashAndRestartAs(t, 300)
+			requireOnlyBobOwnsTheID(t, f, "x", "after the second restart")
+			res, err := f.m.Wait(background, "Bob", nil, 0)
+			if err != nil || len(res.Signals) != 1 || res.Signals[0].ID != "x" || res.Signals[0].Summary != "bob result" {
+				t.Fatalf("Wait(Bob) = %+v, %v, want his signal", res, err)
+			}
+		})
+	}
+}
+
+// writeIndexOf writes an index.json that lists rows, as an older server's delayed write left it.
+func writeIndexOf(t *testing.T, f *fixture, rows []indexRow) {
+	t.Helper()
+	raw, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(indexFileBody{Version: indexVersion, Sum: checksum(raw), Rows: raw})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.dir, indexFile), append(body, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An index row whose owner, kind or start differ from its record's describes an older handle of
+// that id: the record wins whole, so the row's owner is not kept (AT-002 D40b).
+func TestAnIndexRowOfAnotherHandleGenerationYieldsToTheRecord(t *testing.T) {
+	cases := []struct {
+		name   string
+		change func(*indexRow)
+	}{
+		{"owner", func(r *indexRow) { r.Owner = "Alice" }},
+		{"kind", func(r *indexRow) { r.Kind = "other" }},
+		{"start", func(r *indexRow) { r.Started = r.Started.Add(-1) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			f.start(t, "Bob", "x")
+			f.finish(t, "x", Result{Summary: "bob result"})
+			f.m.Close()
+			rows, ok := f.m.readIndex()
+			if !ok || len(rows) != 1 {
+				t.Fatalf("index = %+v, %v, want Bob's row", rows, ok)
+			}
+			tc.change(&rows[0])
+			rows[0].State, rows[0].Unread = StateDone, true
+			writeIndexOf(t, f, rows)
+			f.crashAndRestartAs(t, 200)
+			requireOnlyBobOwnsTheID(t, f, "x", "after the restart")
+			if again, ok := f.m.readIndex(); !ok || len(again) != 1 || again[0].Owner != "Bob" || again[0].Kind != "fake" {
+				t.Fatalf("index after recovery = %+v, %v, want Bob's row only", again, ok)
+			}
+		})
+	}
+}
+
+// A forgotten id whose old row may still be in index.json is not reused until an index write
+// succeeds; when that write fails the new handle is refused and nothing is written for it.
+func TestRegisterRefusesAReusedIDWhileTheIndexCannotBeWritten(t *testing.T) {
+	f := newFixture(t, slowIndex)
+	f.start(t, "Alice", "x")
+	f.finish(t, "x", Result{Summary: "alice result"})
+	f.m.flushIndexNow()
+	f.m.DeleteOwnersWithPrefix("Alice", "test")
+	// A non-empty folder named index.json makes the rename of a new index fail.
+	index := filepath.Join(f.dir, indexFile)
+	if err := os.Remove(index); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(index, "blocker"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := f.m.Register(Registration{ID: "x", Owner: "Bob", Kind: "fake"})
+	if err == nil || !strings.Contains(err.Error(), `save async index before reusing id "x"`) {
+		t.Fatalf("Register() = %v, want the index refusal", err)
+	}
+	if _, statErr := os.Stat(f.m.recordPath("x")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("a record was written for the refused handle: %v", statErr)
+	}
+	if n := f.m.Counts("Bob").Total; n != 0 {
+		t.Fatalf("Counts(Bob).Total = %d, want 0", n)
+	}
+	// Once the index can be written, the id is free again.
+	if err := os.RemoveAll(index); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.Register(Registration{ID: "x", Owner: "Bob", Kind: "fake"}); err != nil {
+		t.Fatalf("Register() after the index could be written = %v", err)
+	}
+	f.m.mu.Lock()
+	left := len(f.m.unindexed)
+	f.m.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d ids still noted unindexed after the index write", left)
+	}
+	// The barrier rewrote the index without Alice's old row.
+	if rows, ok := f.m.readIndex(); !ok || len(rows) != 0 {
+		t.Fatalf("index after the barrier = %+v, %v, want no row", rows, ok)
+	}
+}
+
+// A new id, or one never forgotten, costs no index write.
+func TestRegisterOfAFreshIDWritesNoIndex(t *testing.T) {
+	f := newFixture(t, slowIndex)
+	if err := os.Remove(filepath.Join(f.dir, indexFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	f.start(t, "Bob", "fresh")
+	if indexExists(f.dir) {
+		t.Fatal("Register of an id never forgotten wrote the index at once")
+	}
+}
+
+// An index write clears only the ids that were forgotten when its rows were read: an id forgotten
+// after that read may be listed by the body, so it stays unindexed until the next write.
+func TestAnIndexWriteClearsOnlyTheIDsForgottenBeforeItsRowsWereRead(t *testing.T) {
+	f := newFixture(t, slowIndex)
+	f.start(t, "A1", "a")
+	f.start(t, "A2", "b")
+	f.finish(t, "a", Result{})
+	f.finish(t, "b", Result{})
+	f.m.DeleteOwnersWithPrefix("A1", "test")
+	body, forgotten, ok := f.m.indexBody()
+	if !ok {
+		t.Fatal("indexBody failed")
+	}
+	f.m.DeleteOwnersWithPrefix("A2", "test") // forgotten after the rows were read
+	f.m.ioMu.Lock()
+	f.m.writeIndexBodyIOLocked(body, forgotten)
+	f.m.ioMu.Unlock()
+	f.m.mu.Lock()
+	_, a := f.m.unindexed["a"]
+	_, b := f.m.unindexed["b"]
+	f.m.mu.Unlock()
+	if a || !b {
+		t.Fatalf("unindexed after the write: a = %v, b = %v, want a cleared and b kept", a, b)
+	}
+}
