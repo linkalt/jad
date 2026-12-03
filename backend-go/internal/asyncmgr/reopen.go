@@ -19,7 +19,9 @@ var ErrNotReopenable = errors.New("handle did not end by a restart or the server
 // then reports its run and end as for a new handle (MarkRunning, Complete). Every other handle is
 // refused: an unknown one (ErrUnknownHandle), another owner's or kind's (ErrNotReopenable), a
 // live one (ErrForeignHandle when another running server owns it, else ErrNotReopenable), and
-// one that ended any other way (ErrNotReopenable). A closed manager reopens none (ErrClosed).
+// one that ended any other way (ErrNotReopenable). One that would pass the live-handle caps is
+// refused as Register is (a *CapacityError, errors.Is ErrCapacity), and stays as it was. A
+// closed manager reopens none (ErrClosed).
 // Recover itself still ends every such handle as lost at Open; only this call reopens one.
 func (m *Manager) ReopenRecoveredQueued(id, owner string, kind Kind) error {
 	m.ioMu.Lock()
@@ -66,6 +68,13 @@ func (m *Manager) ReopenRecoveredQueued(id, owner string, kind Kind) error {
 		if err == nil {
 			err = ErrNotReopenable
 		}
+		return err
+	}
+	// The handle is live again, so it counts against the caps as a new one does. A refusal
+	// leaves the record and the row as they are: a later resume can retry once a slot frees.
+	if err := m.capacityLocked(owner); err != nil {
+		m.mu.Unlock()
+		m.ioMu.Unlock()
 		return err
 	}
 	m.mutateLocked(r, func(r *row) {

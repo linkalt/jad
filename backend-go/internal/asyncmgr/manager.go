@@ -308,6 +308,19 @@ func (m *Manager) notifyLocked() {
 	m.changed = make(chan struct{})
 }
 
+// capacityLocked refuses (a *CapacityError) one more live handle of owner when the owner's
+// cap (max_handles) or the total cap (max_handles_total) is reached on the live counts; it
+// returns nil when the handle fits. Register and ReopenRecoveredQueued share it. Called with mu held.
+func (m *Manager) capacityLocked(owner string) error {
+	if s := m.owners[owner]; s != nil && int64(len(s.live)) >= m.cfg.MaxHandles {
+		return &CapacityError{Scope: "owner", Limit: m.cfg.MaxHandles, Live: int64(len(s.live))}
+	}
+	if int64(m.liveTotal) >= m.cfg.MaxHandlesTotal {
+		return &CapacityError{Scope: "total", Limit: m.cfg.MaxHandlesTotal, Live: int64(m.liveTotal)}
+	}
+	return nil
+}
+
 // Register starts tracking a handle. It fails with a *CapacityError (errors.Is
 // ErrCapacity) when the owner or the server is at its live-handle cap; terminal and unread
 // handles never count.
@@ -349,11 +362,8 @@ func (m *Manager) Register(reg Registration) error {
 	case m.rows[reg.ID] != nil:
 		return refuse(fmt.Errorf("%w: %q", ErrDuplicate, reg.ID))
 	}
-	if s := m.owners[reg.Owner]; s != nil && int64(len(s.live)) >= m.cfg.MaxHandles {
-		return refuse(&CapacityError{Scope: "owner", Limit: m.cfg.MaxHandles, Live: int64(len(s.live))})
-	}
-	if int64(m.liveTotal) >= m.cfg.MaxHandlesTotal {
-		return refuse(&CapacityError{Scope: "total", Limit: m.cfg.MaxHandlesTotal, Live: int64(m.liveTotal)})
+	if err := m.capacityLocked(reg.Owner); err != nil {
+		return refuse(err)
 	}
 	r := &row{id: reg.ID, owner: reg.Owner, kind: reg.Kind, state: state, label: label, tags: slices.Clone(rec.Tags), started: now, changed: now, rec: &rec, lineage: slices.Clone(reg.Lineage), key: reg.Key}
 	m.addRowLocked(r)

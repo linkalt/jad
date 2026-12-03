@@ -50,8 +50,11 @@ func encodedSize(v any) int {
 // config note before the resumed_from reference, since they are informational; then the
 // transcript reference, which is only a pointer to where the work can be read (ref, the saved
 // result, and ref_error, a short code, stay); then tags are omitted as a whole; finally only
-// the summary shrinks, never the id and state fields. A summary that cannot be made to fit is
-// dropped.
+// the summary shrinks; a summary that cannot be made to fit is dropped, and then the label
+// shrinks the same way. The id, kind, state, ok, code, reason, ref and ref_error fields are
+// never cut (a cut ref would no longer name the result file), so an entry made of those
+// alone can still exceed budget: the one place a response can overshoot, which the delivery
+// of a signal allows (popLocked).
 func fitEntry(e Entry, budget int) Entry {
 	if encodedSize(e) > budget && e.ConfigNote != "" {
 		e.ConfigNote, e.Cut = "", true
@@ -66,16 +69,26 @@ func fitEntry(e Entry, budget int) Entry {
 		e.Tags, e.Cut = nil, true
 	}
 	for encodedSize(e) > budget && e.Summary != "" {
-		excess := encodedSize(e) - budget
-		keep := len(e.Summary) - excess - 1
-		if keep < 0 {
-			keep = 0
-		}
-		if keep >= len(e.Summary) {
-			keep = len(e.Summary) - 1
-		}
-		e.Summary, _ = cutUTF8(e.Summary, keep)
-		e.Cut = true
+		e.Summary = shrinkToFit(&e, e.Summary, budget)
+	}
+	for encodedSize(e) > budget && e.Label != "" {
+		e.Label = shrinkToFit(&e, e.Label, budget)
 	}
 	return e
+}
+
+// shrinkToFit returns text (a field of e) cut by about the excess of e over budget, at a
+// character boundary, and marks e cut. The caller repeats it until e fits or text is empty.
+func shrinkToFit(e *Entry, text string, budget int) string {
+	excess := encodedSize(*e) - budget
+	keep := len(text) - excess - 1
+	if keep < 0 {
+		keep = 0
+	}
+	if keep >= len(text) {
+		keep = len(text) - 1
+	}
+	text, _ = cutUTF8(text, keep)
+	e.Cut = true
+	return text
 }

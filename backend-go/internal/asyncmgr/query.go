@@ -181,10 +181,11 @@ func (m *Manager) Status(owner, id string) (Entry, error) {
 	// status limit, the stored result only to the response budget, as wait delivers it.
 	if detailer, ok := driver.(Detailer); ok && rec.Detail == "" {
 		if text := detailer.Detail(id, limit); text != "" {
-			rec.Summary, rec.Detail = text, ""
+			// The live view replaces the summary, so the stored summary's cut says nothing
+			// about it: only the driver's own cut (SrcCut) can.
+			rec.Summary, rec.Detail, rec.Cut = text, "", rec.SrcCut
 		}
 	}
-	rec.Cut = rec.SrcCut
 	entry := entryOf(rec, limit, m.detailLimit())
 	return fitEntry(entry, int(m.cfg.ResponseMaxBytes)-envelopeBytes), nil
 }

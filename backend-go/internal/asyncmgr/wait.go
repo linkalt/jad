@@ -247,7 +247,9 @@ func (m *Manager) popLocked(owner string, scope map[string]struct{}) (WaitResult
 			entry = fitEntry(entry, budget-1)
 		}
 		size := encodedSize(entry) + 1
-		if used+size > budget {
+		// The first signal is always delivered, even when its fixed fields alone exceed the
+		// budget (fitEntry): a signal that is never taken would be left unread for ever.
+		if len(taken) > 0 && used+size > budget {
 			break
 		}
 		used += size
