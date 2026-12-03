@@ -2,16 +2,24 @@
 
 - **Task Key (`code_context`):** `AUDIT-P1b`
 - **Baseline Commit:** `1e8b802c`
-- **Fix commits (in order):** `7cdd12ee`, `13211484`, `d7d47f4e`, `a7ead176`, `d7a37dd7`, `0afc1b31`, `bb8ea1e2`, then this docs-only commit (round 1 ledger); round 2 fixes: `af5402b2`, `27fa6964`, `78e3b480`, and the Step 12 commit (config check, DECISIONS.md, this report)
+- **Fix commits (every `1e8b802c..HEAD` task commit, in order):**
+  - Ledger 1 (discovery): `7cdd12ee`, `13211484`, `d7d47f4e`, `a7ead176`, `d7a37dd7`, `0afc1b31`, `bb8ea1e2`, then `71f9705a` (the docs-only deliverable commit).
+  - Ledger 2 (verification round 1): `af5402b2`, `27fa6964`, `78e3b480`, `b6b7410c` (config check, DECISIONS.md, this report).
+  - Ledger 3 (verification round 2): `b90703ba`, `c466a7d2`, `9936b0f6`.
+  - Ledger 4 (verification round 3): `f2f99c44` (AF-4-1, AF-4-2), then the Step 17 commit, which is the commit that contains this text (AF-4-3, AF-4-4).
 - **Scope:** `internal/asyncmgr` plus the `internal/app` profile-message recovery path touched by AF-1-8 (Step 5b).
-- **Auditors:** sol and opus (neon and deepseek were unavailable by the user's constraint for this task).
+- **Auditors:** sol and opus in the discovery round and verification rounds 1–2; sol only from verification round 3 (D35: opus was unavailable and is dropped; neon and deepseek were unavailable by the user's constraint for this task).
 - **User instruction:** audit, fix including low priority and non-blocking findings, commit, then commit the audit.
-- **Status:** round 1 and round 2 fixes committed (Steps 1–6, 5b, 9–12); the second verification audit and the performance comparison are pending.
+- **Status:** the discovery round and verification rounds 1–3 are done, and every FIX of ledgers 1–4 is committed with Step 17. **Still pending: verification round 4 (sol, over `1e8b802c` to the Step 17 commit) and Step 8, the D6 performance comparison.** The report is not final until both finish.
 
 ## Audit rounds
-- **DISCOVERY_AUDIT round 1:** sol and opus reported findings; the Decider synthesis and ledger are in `tmp/AT-002/decider_plan_3.md` (AF-1-1..23).
-- **VERIFICATION_AUDIT round 1:** found AF-2-1..8; the ledger and decisions D21–D28 are in `tmp/AT-002/decider_plan_4.md`.
-- **VERIFICATION_AUDIT round 2:** pending.
+Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledger 1 is the discovery round, ledger N+1 is verification round N. Audit files are `tmp/AT-002/audit_r<k>_*.md`.
+- **DISCOVERY_AUDIT round 1** (`audit_r1_*`, sol and opus): ledger 1, AF-1-1..23; the Decider synthesis is in `tmp/AT-002/decider_plan_3.md`.
+- **VERIFICATION_AUDIT round 1** (`audit_r2_*`, sol and opus): ledger 2, AF-2-1..8; decisions D21–D28 are in `tmp/AT-002/decider_plan_4.md`.
+- **VERIFICATION_AUDIT round 2** (`audit_r3_*`, sol and opus): ledger 3, AF-3-1..7 and two opus rejects; decisions D29–D36 are in `tmp/AT-002/decider_plan_5.md`, `decider_review_17.md` and `decider_review_19.md`.
+- **VERIFICATION_AUDIT round 3** (`audit_r4_*`, sol only): ledger 4, AF-4-1..4; decisions D37–D39 are in `tmp/AT-002/decider_plan_6.md`.
+- **VERIFICATION_AUDIT round 4:** pending, after the Step 17 commit.
+- **Step 8 (D6 performance comparison):** pending, after the verification rounds pass.
 
 ## Findings and disposition (AF ledger)
 | AF | Finding | Disposition | FIX SHA |
@@ -48,9 +56,9 @@
 | AF-2-3 | Close set `closed` while a peer check was paused, the take-over verdict read false, and `Complete(lost)` wrote a stale record over the new owner's | FIX (D22): the verdict comes from the decisive record read, only the cache move is gated | `27fa6964` |
 | AF-2-4 | endForeign unlinked a record it could not read (for example a newer version) when `after == endRemove` | FIX (D23): an unreadable record is forgotten in memory only | `27fa6964` |
 | AF-2-5 | ReopenRecoveredQueued's index flush could coalesce, so success returned while index.json still had the old compact read row | FIX (D24): blocking indexMu before ioMu, synchronous write, drain of requested writes. A failed write stays a known limit (D25) | `78e3b480` |
-| AF-2-6 | DECISIONS.md said shutdown keeps the plain `Stop` and that every other refusal deletes the record; both contradicted the code | FIX (D28): both bullets edited in place | this commit (Step 12) |
+| AF-2-6 | DECISIONS.md said shutdown keeps the plain `Stop` and that every other refusal deletes the record; both contradicted the code | FIX (D28): both bullets edited in place | `b6b7410c` |
 | AF-2-7 | A handle reopened after `endDeadForeign` kept `m.foreign[id]`, so Stop refused it with ErrForeignHandle later | FIX (D26): the entry is removed under mu before the row is changed, after the capacity check | `78e3b480` |
-| AF-2-8 | Validate's response budget left out the 256-byte envelope, so the detail allowance (`detailLimit()` = R − 1280) fell below the summary allowance for response_max_bytes in [summary+1024, summary+1279]; it is negative only when R < 1280 | FIX (D27): the minimum is summary_max_bytes + 1280 (`envelopeBytes + EntryOverheadBytes`) | this commit (Step 12) |
+| AF-2-8 | Validate's response budget left out the 256-byte envelope, so the detail allowance (`detailLimit()` = R − 1280) fell below the summary allowance for response_max_bytes in [summary+1024, summary+1279]; it is negative only when R < 1280 | FIX (D27): the minimum is summary_max_bytes + 1280 (`envelopeBytes + EntryOverheadBytes`) | `b6b7410c` |
 
 ### Decisions of round 2
 - **D21 / D21a:** a row whose entry the current call returns is never removed by that call's prune; older unprotected rows go in its place. D21a: "unprotected" also includes newer rows that were already read (oldest first), so the keep_finished bound holds right after the call when enough unprotected rows exist, at the cost that a newer read row can be retired instead of an older delivered one. MarkRead and reset stay unprotected.
@@ -75,18 +83,38 @@
 |---|---|---|---|
 | AF-3-1 | A stale in-flight foreign check could end a handle this server had since reopened | FIX (D29): a foreign check acts only on the generation it judged | `b90703ba` |
 | AF-3-2 | A retention eviction could unlink the record of a row another server had reopened | FIX (D30): the eviction re-reads the record and skips unlink and retire unless it is the same terminal generation | `c466a7d2` |
-| AF-3-3 | BenchmarkListPage10Of10kRows ran its deferred Close inside the timed region | FIX (D31): the timer stops before Close | this commit (Step 15) |
+| AF-3-3 | BenchmarkListPage10Of10kRows ran its deferred Close inside the timed region | FIX (D31): the timer stops before Close | `9936b0f6` |
 | AF-3-4 | The D23 tests always had a driver, so a restored driver guard would not be caught | FIX (test only): a driverless D23 test | `b90703ba` |
-| AF-3-5 | Doc facts: the AF-2-8 diagnosis, the D15 text, the schema descriptions of `response_max_bytes` and `keep_finished` | FIX (D32) | this commit (Step 15) |
-| AF-3-6 | Stop doc comment line past the wrap width | FIX | this commit (Step 15) |
-| AF-3-7 | D21 said StopMany protects "every requested id"; the code consumes the terminal ids | FIX: a comment in StopMany and the wording here | this commit (Step 15) |
+| AF-3-5 | Doc facts: the AF-2-8 diagnosis, the D15 text, the schema descriptions of `response_max_bytes` and `keep_finished` | FIX (D32) | `9936b0f6` |
+| AF-3-6 | Stop doc comment line past the wrap width | FIX | `9936b0f6` |
+| AF-3-7 | D21 said StopMany protects "every requested id"; the code consumes the terminal ids | FIX: a comment in StopMany and the wording here | `9936b0f6` |
 | — | opus DC1: D21a can retire a newer read row ahead of keep_finished order | REJECT: D21a is a settled, documented trade-off bounded by one response's rows; no new evidence | — |
 | — | opus N1: the `kept` map is allocated per protected prune | REJECT: allocated only when keep is non-empty and the prune gate passes; unmeasured, and D6 will show any cost | — |
 
 ### Residuals of round 3 (all DEFER, low)
-- **D34:** `forgetLocked` does not drop `m.foreign[id]`; `pruneForeignLocked` drops it at the next foreign check, which Register runs before it adds a row. Only a narrow window remains: a caller reuses an id that a concurrent foreign check is ending. The fix, if wanted, is to drop the cache entry and update `foreignN` in `forgetLocked`.
+- **D34 (superseded by D38, see the Round 4 ledger):** `forgetLocked` did not drop `m.foreign[id]`, and round 3 deferred it as a narrow window needing a concurrent foreign check. Verification round 3 showed that Register's own dead-peer check reaches it with no race (AF-4-2), so it is fixed in `f2f99c44`.
 - **D36 (step 14):** (1) between the re-read and the unlink there is a window: the D11 cross-process limit; (2) a different generation with the same state and an equal end time would still be unlinked (real clocks make this negligible); (3) a terminal record with no EndedAt, paired with a row whose `changed` is not StartedAt, is kept (fails safe, and every writer sets EndedAt); (4) records of evicted rows that cannot be read stay on disk, as in D23, and recover drops them from the index.
-- **D35 (auditors):** round 3 used sol only; opus was dropped as unavailable.
+- **D35 (auditors):** opus was dropped as unavailable from verification round 3 on (the round that produced ledger 4); verdicts are reported as 1/1.
+
+## Round 4 ledger (VERIFICATION_AUDIT round 3, sol only)
+| AF | Finding | Disposition | FIX SHA |
+|---|---|---|---|
+| AF-4-1 | A stale take-over observation restored an old foreign owner: check X judged A and read B's live record while a newer check had moved the cache to C, and `retakenForeign` moved the cache back to B whenever an entry existed, so a later check judging B passed the D29 guard and ended C's live handle as lost | FIX (D37): the cache and `r.rec` move only while the cached server still equals the judged one; the D22 verdict is unchanged | `f2f99c44` |
+| AF-4-2 | Register's own dead-peer check left a stale `m.foreign[id]` that attached to the new local handle, so Stop refused it with ErrForeignHandle and a check could end it as lost (no race needed) | FIX (D38, supersedes D34): `forgetLocked` also deletes the cache entry and updates `foreignN` | `f2f99c44` |
+| AF-4-3 | The report's front matter and "Audit rounds" still said verification round 2 was pending and listed fixes only through Step 12, against its own Round 3 ledger | FIX (D39): header, status, rounds and the SHA lists agree with the ledgers; ledger and verification rounds are named separately; placeholder "this commit" SHAs in ledgers 2–3 replaced by the real ones | the Step 17 commit (this one) |
+| AF-4-4 | The D30 tests did not cover a record another server ended again that also has a same-pass read flip parked in `skipped` (the code was right, the arm untested) | FIX (test only): `TestAnEvictionOfAFlippedRowLeavesTheRecordAnotherServerEndedAgain` | the Step 17 commit (this one) |
+
+### Decisions of round 4
+- **D37:** a take-over observation moves the foreign cache only from the server it judged; no generation token. With D29 every mutation point is gated on cached == judged.
+- **D38:** forgetting a row also forgets its foreign cache entry (under mu, no I/O). Supersedes D34. The D26 clear on reopen stays.
+- **D39:** the report's header, status and rounds must agree with the ledgers (AF-4-3).
+
+### Test notes (round 4)
+- AF-4-1 and AF-4-2 each have a regression test in `foreign_cache_test.go` that failed before the fix.
+- AF-4-4: the new test expires an unread signal and evicts the same row in one prune; before the prune the record is re-ended on disk (later end, still unread). It asserts the file is byte-identical, no rewrite, nothing retired. Mutation checks: writing the parked flip when the guard skips the record, and disabling the guard, both fail it.
+
+### Pending
+- Verification round 4 (sol) over `1e8b802c` to the Step 17 commit, and Step 8 (D6 performance comparison). The Performance section below stays empty until Step 8.
 
 ## Known limits
 - **Cross-process takeover (D11):** after AF-1-4 (D10) a peer re-reads the record and judges liveness on the record's server. The window between that read and the write that follows is not closed: the package takes no cross-process lock by design, and the same-instant duplicate-delivery trade-off is already accepted. This is a known limit (DEFER).
