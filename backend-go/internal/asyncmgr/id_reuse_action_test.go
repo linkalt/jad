@@ -235,6 +235,16 @@ func (d *stopHookDriver) Detail(id string, _ int) string {
 // A Stop whose handle ended and was replaced by a new handle of the same owner under the same id
 // reports its handle as gone: it neither returns nor consumes the new handle.
 func TestStopOfAHandleReplacedUnderTheSameIDByTheSameOwnerReportsItGone(t *testing.T) {
+	for _, text := range replacedDetailTexts {
+		t.Run(text.name, func(t *testing.T) { stopOfAReplacedHandle(t, text.text) })
+	}
+}
+
+// replacedDetailTexts are the answers of the Detailer asked while the handle is replaced: a live
+// text, and none (the check of the handle must not depend on the driver having answered, AF-8-3).
+var replacedDetailTexts = []struct{ name, text string }{{"live text", "live text"}, {"empty text", ""}}
+
+func stopOfAReplacedHandle(t *testing.T, text string) {
 	f := newFixture(t, nil)
 	d := &stopHookDriver{fakeDriver: fakeDriver{kind: "fake", m: f.m}}
 	f.m.mu.Lock()
@@ -249,7 +259,7 @@ func TestStopOfAHandleReplacedUnderTheSameIDByTheSameOwnerReportsItGone(t *testi
 		f.m.DeleteOwnersWithPrefix("Alice", "test")
 		f.start(t, "Alice", id)
 		f.finish(t, id, Result{Summary: "second"})
-		return "live text"
+		return text
 	}
 	if e, err := f.m.Stop(background, "Alice", "x", "model"); !errors.Is(err, ErrUnknownHandle) {
 		t.Fatalf("Stop = %+v, %v, want ErrUnknownHandle for the replaced handle", e, err)
@@ -262,6 +272,12 @@ func TestStopOfAHandleReplacedUnderTheSameIDByTheSameOwnerReportsItGone(t *testi
 
 // StopMany reports a handle replaced under the same id by the same owner as gone, like Stop.
 func TestStopManyOfAHandleReplacedUnderTheSameIDByTheSameOwnerReportsItGone(t *testing.T) {
+	for _, text := range replacedDetailTexts {
+		t.Run(text.name, func(t *testing.T) { stopManyOfAReplacedHandle(t, text.text) })
+	}
+}
+
+func stopManyOfAReplacedHandle(t *testing.T, text string) {
 	f := newFixture(t, nil)
 	d := &stopHookDriver{fakeDriver: fakeDriver{kind: "fake", m: f.m}}
 	f.m.mu.Lock()
@@ -276,7 +292,7 @@ func TestStopManyOfAHandleReplacedUnderTheSameIDByTheSameOwnerReportsItGone(t *t
 		f.m.DeleteOwnersWithPrefix("Alice", "test")
 		f.start(t, "Alice", id)
 		f.finish(t, id, Result{Summary: "second"})
-		return "live text"
+		return text
 	}
 	res := f.m.StopMany(background, "Alice", []string{"x"}, "model")
 	if len(res) != 1 || !errors.Is(res[0].Err, ErrUnknownHandle) {

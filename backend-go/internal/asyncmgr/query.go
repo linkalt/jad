@@ -221,8 +221,9 @@ func (m *Manager) statusRow(owner, id string, want *rowAttempt) (Entry, rowAttem
 	limit := int(m.cfg.StatusSummaryBytes)
 	// The result a driver stored in the record outranks its live view: the view is cut to the
 	// status limit, the stored result only to the response budget, as wait delivers it.
-	live := false
+	live, asked := false, false
 	if detailer, ok := driver.(Detailer); ok && rec.Detail == "" {
+		asked = true
 		if text := detailer.Detail(id, limit); text != "" {
 			// The live view replaces the summary, so the stored summary's cut says nothing
 			// about it: only the driver's own cut (SrcCut) can.
@@ -230,9 +231,11 @@ func (m *Manager) statusRow(owner, id string, want *rowAttempt) (Entry, rowAttem
 			live = true
 		}
 	}
-	if live || !have {
+	if live || !have || (want != nil && asked) {
 		// What was read or asked after mu was released is the row's only while the row still
-		// holds the id; if it does not, the entry is the row's own view from above.
+		// holds the id; if it does not, the entry is the row's own view from above. A requested
+		// handle is checked after any Detailer call, also one that answered nothing: the driver
+		// may have been asked while another handle held the id (AT-002 AF-8-3).
 		m.mu.Lock()
 		same := m.sameAttemptLocked(held)
 		m.mu.Unlock()
@@ -424,18 +427,18 @@ func (m *Manager) MarkRead(owner, id string) {
 	m.mu.Lock()
 	r := m.rows[id]
 	none := r == nil || r.owner != owner || !r.unread
+	var ra rowAttempt
+	if !none {
+		ra = rowAttempt{r, r.attempt}
+	}
 	m.mu.Unlock()
 	if none {
 		return
 	}
-	// The owner is checked again in the commit, in the same hold of mu as the mark, so a handle
-	// another owner registers under the id in between is never marked (AT-002 D43).
-	m.consumeIf(false, func(m *Manager) []rowAttempt {
-		if r := m.rows[id]; r != nil && r.owner == owner {
-			return []rowAttempt{{r, r.attempt}}
-		}
-		return nil
-	})
+	// The handle checked above is the one marked: a handle that took the id (another owner's or
+	// the same owner's) or a reopen of this row as a new attempt in between is left alone
+	// (AT-002 D43, D46). A row's owner never changes, so the owner check needs no repeat.
+	m.consume(false, ra)
 }
 
 // consume marks the unread signals of rows read, in one commit. The signals just read are
@@ -445,17 +448,11 @@ func (m *Manager) MarkRead(owner, id string) {
 // the id registered again) or that was reopened as a new attempt is left alone, together with
 // the handle that holds the id now.
 func (m *Manager) consume(keep bool, rows ...rowAttempt) {
-	m.consumeIf(keep, func(*Manager) []rowAttempt { return rows })
-}
-
-// consumeIf is consume for rows chosen under mu, inside the commit.
-func (m *Manager) consumeIf(keep bool, choose func(*Manager) []rowAttempt) {
 	if m.beforeConsume != nil {
 		m.beforeConsume()
 	}
 	m.commit(false, func() pruneWork {
 		var work pruneWork
-		rows := choose(m)
 		for _, ra := range rows {
 			if r := ra.r; m.sameAttemptLocked(ra) && r.unread {
 				work.flips = append(work.flips, m.markReadLocked(r, false))
