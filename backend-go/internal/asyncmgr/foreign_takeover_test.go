@@ -60,16 +60,22 @@ func foreignFixtureWith(t *testing.T, adjust func(*fixture), ids ...string) (*fi
 // rewritten as running under its own identity.
 func takeOver(t *testing.T, f *fixture, id string) ServerID {
 	t.Helper()
+	taker := ServerID{PID: 300, Start: 3}
+	takeOverBy(t, f, id, taker)
+	return taker
+}
+
+// takeOverBy is takeOver by the server taker.
+func takeOverBy(t *testing.T, f *fixture, id string, taker ServerID) {
+	t.Helper()
 	rec, err := f.m.readRecord(id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	taker := ServerID{PID: 300, Start: 3}
 	rec.State, rec.Server = StateRunning, &taker
 	if err := f.m.writeRecord(rec); err != nil {
 		t.Fatal(err)
 	}
-	return taker
 }
 
 func foreignServer(f *fixture, id string) (ServerID, bool) {

@@ -301,10 +301,16 @@ func (m *Manager) addRowLocked(r *row) {
 	m.changedLocked(r.owner)
 }
 
+// forgetLocked drops r, and its foreign cache entry with it: a handle registered later under
+// the same id is this server's own, whatever server the forgotten one was cached for.
 func (m *Manager) forgetLocked(r *row) {
 	m.untrack(r)
 	m.changedLocked(r.owner)
 	delete(m.rows, r.id)
+	if _, foreign := m.foreign[r.id]; foreign {
+		delete(m.foreign, r.id)
+		m.foreignN.Store(int32(len(m.foreign)))
+	}
 	if s := m.owners[r.owner]; s != nil && s.total == 0 && s.dropped == 0 {
 		delete(m.owners, r.owner)
 	}

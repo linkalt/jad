@@ -166,8 +166,10 @@ func (m *Manager) checkForeign(readLive bool) {
 //
 // The verdict comes from the record alone: true whenever the record is another server's,
 // whether or not the cache may still be moved. The move is skipped when the manager closed,
-// the row is gone, ended or being completed, but the caller must still leave the handle
-// alone, or a Close racing the check would end it as lost over the new owner's record.
+// the row is gone, ended or being completed, or when the cache no longer holds server (a
+// newer check moved it, and this observation would put an older owner back over it), but
+// the caller must still leave the handle alone, or a Close racing the check would end it as
+// lost over the new owner's record.
 func (m *Manager) retakenForeign(id string, server ServerID, rec Record) bool {
 	if rec.Server == nil || *rec.Server == server {
 		return false
@@ -175,7 +177,7 @@ func (m *Manager) retakenForeign(id string, server ServerID, rec Record) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.rows[id]
-	if _, foreign := m.foreign[id]; foreign && r != nil && !m.closed && !r.state.Terminal() && !r.finishing {
+	if cached, foreign := m.foreign[id]; foreign && cached == server && r != nil && !m.closed && !r.state.Terminal() && !r.finishing {
 		m.foreign[id] = *rec.Server
 		r.rec = &rec
 	}
