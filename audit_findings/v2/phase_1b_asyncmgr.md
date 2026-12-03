@@ -7,11 +7,12 @@
   - Ledger 2 (verification round 1): `af5402b2`, `27fa6964`, `78e3b480`, `b6b7410c` (config check, DECISIONS.md, this report).
   - Ledger 3 (verification round 2): `b90703ba`, `c466a7d2`, `9936b0f6`.
   - Ledger 4 (verification round 3): `f2f99c44` (AF-4-1, AF-4-2), `5bca4a4f` (AF-4-3, AF-4-4).
-  - Ledger 5 (verification round 4): `6e242d6e` (AF-5-1), then the Step 19 commit, which is the commit that contains this text (the ledger 5 docs).
+  - Ledger 5 (verification round 4): `6e242d6e` (AF-5-1), `c5b8ffd3` (the ledger 5 docs, Step 19).
+  - Ledger 6 (verification round 5): `fe5911c7` (AF-6-1, AF-6-2, AF-6-3, Step 20), then the Step 21 commit, which is the commit that contains this text (AF-6-4 test and the ledger 6 docs).
 - **Scope:** `internal/asyncmgr` plus the `internal/app` profile-message recovery path touched by AF-1-8 (Step 5b).
 - **Auditors:** sol and opus in the discovery round and verification rounds 1–2; sol only from verification round 3 (D35: opus was unavailable and is dropped; neon and deepseek were unavailable by the user's constraint for this task).
 - **User instruction:** audit, fix including low priority and non-blocking findings, commit, then commit the audit.
-- **Status:** the discovery round and verification rounds 1–4 are done, and every FIX of ledgers 1–5 is committed (AF-5-1 in `6e242d6e`, its docs in the Step 19 commit). **Still pending: verification round 5 (the last allowed; sol, over `1e8b802c` to the Step 19 commit) and Step 8, the D6 performance comparison.** The report is not final until both finish.
+- **Status:** the discovery round and verification rounds 1–5 are done. Verification round 5 returned FAIL (AF-6-1..4); every FIX of ledgers 1–6 is committed (AF-6-1..3 in `fe5911c7`, AF-6-4 and the ledger 6 docs in the Step 21 commit). **Still pending: verification round 6 (sol, over `1e8b802c` to the Step 21 commit) and Step 8, the D6 performance comparison.** The report is not final until both finish.
 
 ## Audit rounds
 Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledger 1 is the discovery round, ledger N+1 is verification round N. Audit files are `tmp/AT-002/audit_r<k>_*.md`.
@@ -20,7 +21,8 @@ Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledge
 - **VERIFICATION_AUDIT round 2** (`audit_r3_*`, sol and opus): ledger 3, AF-3-1..7 and two opus rejects; decisions D29–D36 are in `tmp/AT-002/decider_plan_5.md`, `decider_review_17.md` and `decider_review_19.md`.
 - **VERIFICATION_AUDIT round 3** (`audit_r4_*`, sol only): ledger 4, AF-4-1..4; decisions D37–D39 are in `tmp/AT-002/decider_plan_6.md`.
 - **VERIFICATION_AUDIT round 4** (`audit_r5_*`, sol only; the primary provider failed and the fallback `openai/terra@xhigh` ran; opus dropped, D35): ledger 5, AF-5-1; decisions D40–D41 are in `tmp/AT-002/decider_review_22.md` and `decider_review_23.md`.
-- **VERIFICATION_AUDIT round 5:** pending (the last allowed), after the Step 19 commit.
+- **VERIFICATION_AUDIT round 5** (`audit_r6_sol`, sol only): verdict FAIL, ledger 6, AF-6-1..4 (2 High, 2 Medium); decisions D43–D44 are in `tmp/AT-002/decider_plan_8.md`.
+- **VERIFICATION_AUDIT round 6:** pending (D44 allows rounds 6 and 7 past the earlier limit), after the Step 21 commit.
 - **Step 8 (D6 performance comparison):** pending, after the verification rounds pass.
 
 ## Findings and disposition (AF ledger)
@@ -134,8 +136,27 @@ Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledge
 ### Test notes (round 5)
 - AF-5-1 has regression tests that failed before the fix (7 FAIL lines); four mutation checks were CAUGHT; race tests are green; benchmarks are unchanged.
 
+### Result
+- Verification round 5 over `1e8b802c..c5b8ffd3` returned FAIL: AF-5-1 was verified fixed for the sequential stale-index case, and four new findings are in ledger 6 below.
+
+## Round 6 ledger (VERIFICATION_AUDIT round 5, sol only)
+| AF | Finding | Disposition | FIX SHA |
+|---|---|---|---|
+| AF-6-1 | HIGH. A delayed `MarkRunning` write replaced the durable record of a later registration of the same id: its skip closure looked the id up again and only checked nil/terminal/finishing | FIX (D43): the write is skipped unless `m.rows[id]` is still the row that was authorised | `fe5911c7` |
+| AF-6-2 | HIGH. `Status` read the record after unlock by id only, so it could return the replacement owner's result under the old owner's authorisation | FIX (D43): owner, kind and start of the authorised row are checked against the record and the row is re-checked after the unlocked reads; a mismatch gives the fallback from the authorised snapshot, not the replacement's data | `fe5911c7` |
+| AF-6-3 | MEDIUM. `Stop`, `StopMany` and `MarkRead` consumed by id after unlock and could mark a replacement owner's unread result read | FIX (D43): `consume` takes the authorised rows and flips a row only while `m.rows[id]` is still it; MarkRead's owner check moved into the same `mu` hold | `fe5911c7` |
+| AF-6-4 | MEDIUM. The D40b `start` case of `TestAnIndexRowOfAnotherHandleGenerationYieldsToTheRecord` did not check the start identity | FIX (test only): the case asserts that the rewritten index row's start is the record's | Step 21 commit |
+
+### Decisions of round 6
+- **D43:** an action taken after unlock applies only to the row that was authorised; the `*row` identity (plus owner, kind and start where a record is compared) is checked under `mu` (and `ioMu` where it writes) before the action. No I/O moves under `mu`, the lock order is unchanged, and public signatures and sentinels are unchanged. Behaviour note: `Stop` and `StopMany` of a handle that was replaced under the same id (even by the same owner) now answer `ErrUnknownHandle`, as for a handle that is gone.
+- **D44:** after the user's "continue AT-002", verification rounds 6 and 7 are allowed. If accepted blockers remain after round 7 the task returns BLOCKED with the ledger.
+
+### Test notes (round 6)
+- AF-6-1..3 have gated regression tests that failed before the fix (see Step 20 handover).
+- AF-6-4: mutation check removing only the `StartedAt.Equal` conjunct in recover is CAUGHT by the strengthened `start` case; the owner and kind conjuncts are untouched.
+
 ### Pending
-- Verification round 5 (the last allowed; sol) over `1e8b802c` to the Step 19 commit, and Step 8 (D6 performance comparison). The Performance section below stays empty until Step 8.
+- Verification round 6 (sol) over `1e8b802c` to the Step 21 commit, and Step 8 (D6 performance comparison). The Performance section below stays empty until Step 8.
 
 ## Known limits
 - **Cross-process takeover (D11):** after AF-1-4 (D10) a peer re-reads the record and judges liveness on the record's server. The window between that read and the write that follows is not closed: the package takes no cross-process lock by design, and the same-instant duplicate-delivery trade-off is already accepted. This is a known limit (DEFER).

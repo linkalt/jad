@@ -124,6 +124,7 @@ func TestAnIndexRowOfAnotherHandleGenerationYieldsToTheRecord(t *testing.T) {
 			if !ok || len(rows) != 1 {
 				t.Fatalf("index = %+v, %v, want Bob's row", rows, ok)
 			}
+			recordStart := rows[0].Started
 			tc.change(&rows[0])
 			rows[0].State, rows[0].Unread = StateDone, true
 			writeIndexOf(t, f, rows)
@@ -131,6 +132,9 @@ func TestAnIndexRowOfAnotherHandleGenerationYieldsToTheRecord(t *testing.T) {
 			requireOnlyBobOwnsTheID(t, f, "x", "after the restart")
 			if again, ok := f.m.readIndex(); !ok || len(again) != 1 || again[0].Owner != "Bob" || again[0].Kind != "fake" {
 				t.Fatalf("index after recovery = %+v, %v, want Bob's row only", again, ok)
+			} else if !again[0].Started.Equal(recordStart) {
+				// The recovered start is the record's, not the older generation's index row.
+				t.Fatalf("recovered start = %v, want the record's %v", again[0].Started, recordStart)
 			}
 		})
 	}
