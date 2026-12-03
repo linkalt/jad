@@ -36,18 +36,19 @@ func (m *Manager) Wait(ctx context.Context, owner string, ids []string, wait tim
 // it is called once outside locks only when genuinely entering the blocking select.
 func (m *Manager) WaitWithRelease(ctx context.Context, owner string, ids []string, wait time.Duration, release <-chan struct{}, onWait func()) (WaitResult, error) {
 	m.endDeadForeign()
-	var scope map[string]struct{}
+	var scope map[string]rowAttempt
 	var unknown error
 	m.commit(false, func() pruneWork {
 		if len(ids) > 0 {
-			scope = make(map[string]struct{}, len(ids))
+			scope = make(map[string]rowAttempt, len(ids))
 			for _, id := range ids {
 				r := m.rows[id]
 				if r == nil || r.owner != owner {
 					unknown = fmt.Errorf("%w: %q", ErrUnknownHandle, id)
 					return pruneWork{}
 				}
-				scope[id] = struct{}{}
+				// The wait is for this handle, not for whatever holds the id later (D48).
+				scope[id] = rowAttempt{r, r.attempt}
 			}
 		}
 		return m.pruneLocked(m.opts.Now())
@@ -123,7 +124,7 @@ func (m *Manager) WaitWithRelease(ctx context.Context, owner string, ids []strin
 	}
 }
 
-func (m *Manager) drainWaitResult(ctx context.Context, owner string, scope map[string]struct{}, released bool) (WaitResult, error) {
+func (m *Manager) drainWaitResult(ctx context.Context, owner string, scope map[string]rowAttempt, released bool) (WaitResult, error) {
 	for {
 		m.ioMu.Lock()
 		m.mu.Lock()
@@ -212,7 +213,7 @@ func (m *Manager) deliverIOLocked(result *WaitResult, flips []flip, prune pruneW
 // due: the signals read are finished rows now, and the count rule applies to them, except
 // that the rows of the signals taken stay (their Ref goes out with this result) and become
 // removable at the next prune.
-func (m *Manager) popLocked(owner string, scope map[string]struct{}) (WaitResult, []flip, pruneWork) {
+func (m *Manager) popLocked(owner string, scope map[string]rowAttempt) (WaitResult, []flip, pruneWork) {
 	var result WaitResult
 	s := m.owners[owner]
 	if s == nil {
@@ -221,8 +222,8 @@ func (m *Manager) popLocked(owner string, scope map[string]struct{}) (WaitResult
 	if scope == nil {
 		result.Pending = len(s.live)
 	} else {
-		for id := range scope {
-			if _, ok := s.live[id]; ok {
+		for id, ra := range scope {
+			if _, ok := s.live[id]; ok && m.sameAttemptLocked(ra) {
 				result.Pending++
 			}
 		}
@@ -231,7 +232,7 @@ func (m *Manager) popLocked(owner string, scope map[string]struct{}) (WaitResult
 	if scope != nil {
 		filtered := ready[:0]
 		for _, r := range ready {
-			if _, ok := scope[r.id]; ok {
+			if ra, ok := scope[r.id]; ok && ra.r == r && m.sameAttemptLocked(ra) {
 				filtered = append(filtered, r)
 			}
 		}

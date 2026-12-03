@@ -419,7 +419,16 @@ func (m *Manager) awaitAllTerminal(ctx context.Context, targets []stopTarget) {
 // returned to the model (a start tool that finished within wait_ms), so a later wait
 // does not deliver it again. An unknown id, another owner's handle or a read one is a no-op.
 func (m *Manager) MarkRead(owner, id string) {
-	// The owner is checked in the commit, in the same hold of mu as the mark, so a handle
+	// An unknown id or another owner's handle has nothing to mark: return without entering the
+	// commit, which waits on ioMu (AT-002 AF-7-6).
+	m.mu.Lock()
+	r := m.rows[id]
+	none := r == nil || r.owner != owner || !r.unread
+	m.mu.Unlock()
+	if none {
+		return
+	}
+	// The owner is checked again in the commit, in the same hold of mu as the mark, so a handle
 	// another owner registers under the id in between is never marked (AT-002 D43).
 	m.consumeIf(false, func(m *Manager) []rowAttempt {
 		if r := m.rows[id]; r != nil && r.owner == owner {

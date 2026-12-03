@@ -1,0 +1,68 @@
+package asyncmgr
+
+import "testing"
+
+// replaceSameOwner ends Alice's handle id, reads its signal, forgets it and registers the id again
+// for the same owner, the way a session reset followed by a new handle does while a scoped wait
+// is between its validation and its next look (AT-002 D48). The new handle ends too when end is set.
+func replaceSameOwner(t *testing.T, f *fixture, id string, end bool) {
+	t.Helper()
+	f.finish(t, id, Result{Summary: "first"})
+	if res, err := f.m.Wait(background, "Alice", nil, 0); err != nil || len(res.Signals) != 1 {
+		t.Errorf("Wait(Alice) = %+v, %v, want the first handle's signal", res, err)
+	}
+	f.m.DeleteOwnersWithPrefix("Alice", "test")
+	f.start(t, "Alice", id)
+	if end {
+		f.finish(t, id, Result{Summary: "second"})
+	}
+}
+
+// A wait scoped to a handle is for that handle: a handle of the same owner that took the id after
+// the wait validated it is neither counted as pending nor delivered by it, on the normal pass and
+// on the drain after a timeout or a release. A later wait delivers the new handle once.
+func TestScopedWaitDoesNotTakeAHandleThatReplacedItsScope(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		where string // "wait" (while blocked), "timeout" or "release" (before the drain)
+		end   bool
+	}{
+		{"pass, replacement ended", "wait", true},
+		{"pass, replacement live", "wait", false},
+		{"timeout drain, replacement ended", "timeout", true},
+		{"timeout drain, replacement live", "timeout", false},
+		{"release drain, replacement ended", "release", true},
+		{"release drain, replacement live", "release", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			f.start(t, "Alice", "x")
+			replace := func() { replaceSameOwner(t, f, "x", tc.end) }
+			release := make(chan struct{})
+			var onWait func()
+			switch tc.where {
+			case "wait":
+				onWait = replace
+			case "timeout":
+				f.m.beforeWaitTimeout = replace
+			case "release":
+				f.m.beforeWaitRelease = replace
+				onWait = func() { close(release) }
+			}
+			res, err := f.m.WaitWithRelease(background, "Alice", []string{"x"}, 50_000_000, release, onWait)
+			if err != nil || len(res.Signals) != 0 || res.Pending != 0 {
+				t.Fatalf("scoped wait = %+v, %v, want nothing taken or pending for the replaced handle", res, err)
+			}
+			if !tc.end {
+				f.finish(t, "x", Result{Summary: "second"})
+			}
+			got, err := f.m.Wait(background, "Alice", nil, 0)
+			if err != nil || len(got.Signals) != 1 || got.Signals[0].Summary != "second" {
+				t.Fatalf("fresh wait = %+v, %v, want the new handle's signal once", got, err)
+			}
+			if again, err := f.m.Wait(background, "Alice", nil, 0); err != nil || len(again.Signals) != 0 {
+				t.Fatalf("second fresh wait = %+v, %v, want nothing", again, err)
+			}
+		})
+	}
+}

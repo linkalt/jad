@@ -61,6 +61,17 @@ func TestMarkRunningDoesNotOverwriteTheRecordOfAReusedID(t *testing.T) {
 	if rec.Owner != "Bob" || rec.State != StateQueued || !rec.StartedAt.Equal(started) {
 		t.Fatalf("record on disk = owner %s, %s, started %v; want Bob's queued record started %v", rec.Owner, rec.State, rec.StartedAt, started)
 	}
+	// A restart gives the id to Bob, with his start, not to Alice (AT-002 AF-7-7).
+	f.crashAndRestartAs(t, 200)
+	if _, err := f.m.Status("Alice", "q"); !errors.Is(err, ErrUnknownHandle) {
+		t.Fatalf("Status(Alice) after the restart error = %v, want ErrUnknownHandle", err)
+	}
+	if e, err := f.m.Status("Bob", "q"); err != nil || e.State != StateLost {
+		t.Fatalf("Status(Bob) after the restart = %+v, %v, want his handle, lost", e, err)
+	}
+	if after, err := f.m.readRecord("q"); err != nil || after.Owner != "Bob" || !after.StartedAt.Equal(started) {
+		t.Fatalf("record after the restart = %+v, %v, want Bob's, started %v", after, err, started)
+	}
 }
 
 // Status shows the handle its caller owns: the record it reads after it unlocks is used only if
@@ -112,6 +123,46 @@ func TestStatusNeverShowsAnotherGenerationOfAReusedID(t *testing.T) {
 			t.Fatalf("Status(Alice) = %+v, want her in-memory view without the live text of Bob's handle", e)
 		}
 	})
+}
+
+// A record that is another generation of the id on disk is not used for the row that is still
+// current: the entry is the row's own view. The row stays current here and only the file's
+// owner, kind or start change, so each of the three comparisons is needed (AT-002 AF-7-7).
+func TestStatusOfACompactRowIgnoresAFileOfAnotherGeneration(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Record)
+	}{
+		{"owner", func(r *Record) { r.Owner = "Bob" }},
+		{"kind", func(r *Record) { r.Kind = "other" }},
+		{"start", func(r *Record) { r.StartedAt = r.StartedAt.Add(-1) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			f.start(t, "Alice", "x")
+			f.finish(t, "x", Result{Summary: "alice result"})
+			if res, err := f.m.Wait(background, "Alice", nil, 0); err != nil || len(res.Signals) != 1 {
+				t.Fatalf("Wait(Alice) = %+v, %v, want her signal", res, err)
+			}
+			f.m.beforeStatusRead = func(id string) {
+				f.m.beforeStatusRead = nil
+				rec, err := f.m.readRecord(id)
+				if err != nil {
+					t.Errorf("readRecord = %v", err)
+					return
+				}
+				tc.change(&rec)
+				rec.Summary = "other generation"
+				if err := f.m.writeRecord(rec); err != nil {
+					t.Errorf("writeRecord = %v", err)
+				}
+			}
+			e, err := f.m.Status("Alice", "x")
+			if err != nil || e.State != StateDone || e.Label != "job x" || e.Summary != "" {
+				t.Fatalf("Status(Alice) = %+v, %v, want her compact view, not the file's", e, err)
+			}
+		})
+	}
 }
 
 // detailHookDriver is a Detailer whose live text is decided by the test.
