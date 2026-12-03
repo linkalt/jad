@@ -79,10 +79,10 @@ func (m *Manager) WaitWithRelease(ctx context.Context, owner string, ids []strin
 			m.ioMu.Unlock()
 			return WaitResult{}, ErrClosed
 		}
-		result, flips := m.popLocked(owner, scope)
+		result, flips, prune := m.popLocked(owner, scope)
 		if len(result.Signals) > 0 || wait <= 0 || result.Pending == 0 {
 			m.mu.Unlock()
-			if m.deliverIOLocked(&result, flips) {
+			if m.deliverIOLocked(&result, flips, prune) {
 				// Every popped signal was delivered by another server already: look again
 				// for the next ones, or wait.
 				continue
@@ -137,9 +137,9 @@ func (m *Manager) drainWaitResult(ctx context.Context, owner string, scope map[s
 			m.ioMu.Unlock()
 			return WaitResult{}, ErrClosed
 		}
-		result, flips := m.popLocked(owner, scope)
+		result, flips, prune := m.popLocked(owner, scope)
 		m.mu.Unlock()
-		if !m.deliverIOLocked(&result, flips) {
+		if !m.deliverIOLocked(&result, flips, prune) {
 			result.Released = released
 			result.Dropped = m.takeDropped(owner)
 			return result, nil
@@ -166,15 +166,17 @@ func (m *Manager) takeDropped(owner string) int {
 	return dropped
 }
 
-// deliverIOLocked marks the popped signals read on disk, releases ioMu and rewrites the
-// index when anything was marked. flips[i] is the read mark of result.Signals[i] (popLocked).
+// deliverIOLocked marks the popped signals read on disk, does the file work of prune (the
+// rows those marks made finished and over the limits), releases ioMu, retires the result
+// files of the removed records and rewrites the index when anything was marked. flips[i] is
+// the read mark of result.Signals[i] (popLocked).
 // A signal whose record already ended read on disk is taken out of result: another server
 // sharing the folder loaded the same unread signal (at its start, or when it ended a
 // stopped peer's handle) and delivered it, or dropped it to its unread cap, since this one
 // loaded it. Its mark here is already cleared in memory and needs no write. The check reuses
 // the read the mark does; two servers delivering the same signal at the same moment can
 // both still return it. It reports whether result had signals and none is left.
-func (m *Manager) deliverIOLocked(result *WaitResult, flips []flip) bool {
+func (m *Manager) deliverIOLocked(result *WaitResult, flips []flip, prune pruneWork) bool {
 	if m.beforeCommitWrite != nil {
 		m.beforeCommitWrite()
 	}
@@ -196,7 +198,9 @@ func (m *Manager) deliverIOLocked(result *WaitResult, flips []flip) bool {
 		}
 	}
 	result.Signals = kept
+	retired := m.applyWorkIOLocked(prune)
 	m.ioMu.Unlock()
+	m.retire(retired)
 	if len(flips) > 0 {
 		m.writeIndex()
 	}
@@ -204,12 +208,13 @@ func (m *Manager) deliverIOLocked(result *WaitResult, flips []flip) bool {
 }
 
 // popLocked takes the ready signals of owner (inside scope when scope is set) within the
-// count and byte limits and marks them read.
-func (m *Manager) popLocked(owner string, scope map[string]struct{}) (WaitResult, []flip) {
+// count and byte limits and marks them read. It also returns the prune work the marks make
+// due: the signals read are finished rows now, and the count rule applies to them.
+func (m *Manager) popLocked(owner string, scope map[string]struct{}) (WaitResult, []flip, pruneWork) {
 	var result WaitResult
 	s := m.owners[owner]
 	if s == nil {
-		return result, nil
+		return result, nil, pruneWork{}
 	}
 	if scope == nil {
 		result.Pending = len(s.live)
@@ -254,5 +259,9 @@ func (m *Manager) popLocked(owner string, scope map[string]struct{}) (WaitResult
 	for _, r := range taken {
 		flips = append(flips, m.markReadLocked(r, false))
 	}
-	return result, flips
+	var prune pruneWork
+	if len(flips) > 0 {
+		prune = m.pruneLocked(m.opts.Now())
+	}
+	return result, flips, prune
 }

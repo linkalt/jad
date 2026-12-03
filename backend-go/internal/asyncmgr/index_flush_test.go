@@ -215,7 +215,7 @@ func TestCompleteAfterCloseDoesNotWriteTheFolder(t *testing.T) {
 		t.Fatalf("Complete after Close = %v, %v", ok, err)
 	}
 	f.m.flushIndexNow()
-	f.m.applyWork(pruneWork{removes: []string{"a"}}, true)
+	f.m.applyWork(pruneWork{removes: []removal{{id: "a"}}}, true)
 	after := dirSnapshot(t, f.dir)
 	if len(after) != len(before) {
 		t.Fatalf("files after Close: %v, before: %v", after, before)

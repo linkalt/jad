@@ -353,6 +353,9 @@ func (m *Manager) consume(id string) {
 		if r == nil || !r.unread {
 			return pruneWork{}
 		}
-		return pruneWork{flips: []flip{m.markReadLocked(r, false)}}
+		// The signal just read is a finished row now: the count rule applies to it.
+		work := pruneWork{flips: []flip{m.markReadLocked(r, false)}}
+		work.merge(m.pruneLocked(m.opts.Now()))
+		return work
 	})
 }

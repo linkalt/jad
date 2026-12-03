@@ -149,19 +149,25 @@ func (m *Manager) updateRecordIfIOLocked(id string, change func(*Record) bool) {
 	if err != nil {
 		return
 	}
+	if m.beforeRecordRewrite != nil {
+		m.beforeRecordRewrite(id)
+	}
 	if err := writeFileAtomic(m.recordPath(id), append(out, '\n')); err != nil {
 		m.opts.Logger.Warn("async record not updated", "handle", id, "error", err)
 	}
 }
 
-// removeRecordIOLocked removes one record for a caller that holds ioMu.
-func (m *Manager) removeRecordIOLocked(id string) {
+// removeRecordIOLocked removes one record for a caller that holds ioMu. It reports whether
+// the record is gone: an absent one counts, a failed removal or a shut folder does not.
+func (m *Manager) removeRecordIOLocked(id string) bool {
 	if m.ioClosed {
-		return
+		return false
 	}
 	if err := os.Remove(m.recordPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		m.opts.Logger.Warn("async record not removed", "handle", id, "error", err)
+		return false
 	}
+	return true
 }
 
 func rowIndex(r *row) indexRow {

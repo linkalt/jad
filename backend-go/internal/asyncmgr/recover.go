@@ -248,8 +248,7 @@ func (m *Manager) endForeign(id string, server ServerID, alive bool) {
 		if missing || unreadable || r.after == endRemove {
 			m.forgetLocked(r)
 			if !missing && r.after == endRemove {
-				w.removes = append(w.removes, id)
-				w.retire(rec.Ref)
+				w.removes = append(w.removes, removal{id: id, ref: rec.Ref})
 			}
 		} else {
 			unread := rec.Unread && r.after == endKeep

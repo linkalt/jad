@@ -109,6 +109,9 @@ type Manager struct {
 	// the in-memory change and before its files are written, with ioMu held (so it must not
 	// write files). Nil in production.
 	beforeCommitWrite func()
+	// beforeRecordRewrite is a test-only hook. It runs when a record is about to be rewritten
+	// in place (a read mark), with ioMu held (so it must not write files). Nil in production.
+	beforeRecordRewrite func(id string)
 	// beforeIndexSchedule is a test-only hook. It runs in writeIndex after the closed check
 	// and before flushMu is taken, with no lock held. Nil in production.
 	beforeIndexSchedule func()
@@ -516,18 +519,15 @@ func (m *Manager) Complete(id string, res Result) (bool, error) {
 		r.rec = nil
 	}
 	if after == endRemove {
-		// The record is removed below, outside mu.
-		work.retire(rec.Ref)
+		// The record is removed below, outside mu, and its result file retired once it is gone.
+		work.removes = append(work.removes, removal{id: id, ref: rec.Ref})
 		m.forgetLocked(r)
 	}
 	work.merge(m.enforceUnreadLocked(r.owner))
 	work.merge(m.pruneLocked(now))
 	m.notifyLocked()
 	m.mu.Unlock()
-	switch {
-	case after == endRemove:
-		m.removeRecordIOLocked(id)
-	case late:
+	if late && after != endRemove {
 		// rec is what was just written, now read.
 		if err := m.writeRecordIOLocked(rec); err != nil {
 			m.opts.Logger.Warn("async record not updated", "handle", id, "error", err)
@@ -717,6 +717,10 @@ func (m *Manager) DropUnread(owner string) int {
 			s.dropped = 0
 		}
 		n = len(work.flips)
+		if n > 0 {
+			// The signals just read are finished rows now: the count rule applies to them.
+			work.merge(m.pruneLocked(m.opts.Now()))
+		}
 		return work
 	})
 	return n

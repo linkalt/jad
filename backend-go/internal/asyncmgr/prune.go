@@ -25,28 +25,23 @@ type flip struct {
 // pruneWork is file work decided under the manager lock and done after releasing it.
 type pruneWork struct {
 	flips   []flip
-	removes []string // handle ids whose record file is removed
-	// retired is the result files (Ref) of the removed records, for retire.
-	retired []string
+	removes []removal
+}
+
+// removal is a record file to remove and the result file (Ref) its record names, which is
+// retired once the record is gone.
+type removal struct {
+	id, ref string
 }
 
 func (w *pruneWork) merge(o pruneWork) {
 	w.flips = append(w.flips, o.flips...)
 	w.removes = append(w.removes, o.removes...)
-	w.retired = append(w.retired, o.retired...)
 }
 
 // remove schedules the removal of r's record and the retirement of its result file.
 func (w *pruneWork) remove(r *row) {
-	w.removes = append(w.removes, r.id)
-	w.retire(r.ref)
-}
-
-// retire schedules the retirement of a result file whose record goes.
-func (w *pruneWork) retire(ref string) {
-	if ref != "" {
-		w.retired = append(w.retired, ref)
-	}
+	w.removes = append(w.removes, removal{id: r.id, ref: r.ref})
 }
 
 func (w pruneWork) empty() bool { return len(w.flips) == 0 && len(w.removes) == 0 }
@@ -65,23 +60,52 @@ func (m *Manager) applyWork(w pruneWork, index bool) {
 
 // applyWorkIOLocked does the record work of w for a caller that holds ioMu (not mu); the
 // caller rewrites the index once it has released ioMu, and then retires the result files it
-// returns: those of the removed records, none once Close shut file writes (the records stay).
+// returns: those of the records it removed, none for a record that could not be removed and
+// none once Close shut file writes (the records stay). A record that goes in this pass is not
+// rewritten first; if its removal fails, it gets the read mark it would have had.
 func (m *Manager) applyWorkIOLocked(w pruneWork) []string {
-	for _, f := range w.flips {
-		m.updateRecordIOLocked(f.id, func(rec *Record) {
-			rec.Unread = false
-			if f.overflow {
-				rec.Overflow = true
-			}
-		})
+	var going map[string]struct{}
+	if len(w.flips) > 0 && len(w.removes) > 0 {
+		going = make(map[string]struct{}, len(w.removes))
+		for _, rm := range w.removes {
+			going[rm.id] = struct{}{}
+		}
 	}
-	for _, id := range w.removes {
-		m.removeRecordIOLocked(id)
+	var skipped map[string]flip
+	for _, f := range w.flips {
+		if _, ok := going[f.id]; ok {
+			if skipped == nil {
+				skipped = make(map[string]flip, len(going))
+			}
+			skipped[f.id] = f
+			continue
+		}
+		m.markReadIOLocked(f)
+	}
+	var retired []string
+	for _, rm := range w.removes {
+		if m.removeRecordIOLocked(rm.id) {
+			if rm.ref != "" {
+				retired = append(retired, rm.ref)
+			}
+		} else if f, ok := skipped[rm.id]; ok {
+			m.markReadIOLocked(f)
+		}
 	}
 	if m.ioClosed {
 		return nil
 	}
-	return w.retired
+	return retired
+}
+
+// markReadIOLocked writes the read mark of f to its record, for a caller that holds ioMu.
+func (m *Manager) markReadIOLocked(f flip) {
+	m.updateRecordIOLocked(f.id, func(rec *Record) {
+		rec.Unread = false
+		if f.overflow {
+			rec.Overflow = true
+		}
+	})
 }
 
 // SetOnRetire sets what the manager calls, outside its locks, with the result files (Ref) of
