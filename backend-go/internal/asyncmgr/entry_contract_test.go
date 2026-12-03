@@ -18,7 +18,7 @@ var escapedRef = strings.Repeat("<", refMaxBytes)
 func TestOversizedFirstEntryIsDeliveredWithItsRef(t *testing.T) {
 	f := newFixture(t, func(c *Config) {
 		c.SummaryMaxBytes = 1
-		c.ResponseMaxBytes = 1 + EntryOverheadBytes
+		c.ResponseMaxBytes = 1 + envelopeBytes + EntryOverheadBytes
 	})
 	budget := int(f.m.cfg.ResponseMaxBytes) - envelopeBytes
 	label := strings.Repeat("<", labelMaxBytes)

@@ -29,7 +29,7 @@ func TestConfigValidateRejectsBadBounds(t *testing.T) {
 		"wait order":                        func(c *Config) { c.MaxWaitMs = c.DefaultWaitMs - 1 },
 		"list order":                        func(c *Config) { c.ListMaxLimit = c.ListDefaultLimit - 1 },
 		"status below entry":                func(c *Config) { c.StatusSummaryBytes = c.SummaryMaxBytes - 1 },
-		"budget too small":                  func(c *Config) { c.ResponseMaxBytes = c.SummaryMaxBytes + EntryOverheadBytes - 1 },
+		"budget too small":                  func(c *Config) { c.ResponseMaxBytes = c.SummaryMaxBytes + envelopeBytes + EntryOverheadBytes - 1 },
 		"unread below wait":                 func(c *Config) { c.UnreadMax = c.WaitMaxSignals - 1 },
 		"negative retention":                func(c *Config) { c.RetentionDays = -1 },
 		"negative waiting_conversation min": func(c *Config) { c.WaitingConversation.MinWaitMs = -1 },
@@ -61,7 +61,7 @@ func TestConfigValidateAcceptsTheExactLimits(t *testing.T) {
 	cfg.DefaultWaitMs, cfg.MaxWaitMs, cfg.MinWaitMs = MaxDurationMs, MaxDurationMs, MaxDurationMs
 	cfg.StopWaitMs, cfg.PeerCheckMs = MaxDurationMs, MaxDurationMs
 	cfg.WaitingConversation.MinWaitMs = MaxDurationMs
-	cfg.ResponseMaxBytes = cfg.SummaryMaxBytes + EntryOverheadBytes
+	cfg.ResponseMaxBytes = cfg.SummaryMaxBytes + envelopeBytes + EntryOverheadBytes
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate() = %v, want the exact limits accepted", err)
 	}

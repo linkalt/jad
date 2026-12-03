@@ -1184,7 +1184,10 @@ func TestRecordsAreSmallAndHoldNoLargeResult(t *testing.T) {
 }
 
 func TestOversizedEntryHasItsSummaryShortenedToTheBudget(t *testing.T) {
-	f := newFixture(t, func(c *Config) { c.SummaryMaxBytes, c.StatusSummaryBytes = 2000, 2000; c.ResponseMaxBytes = 3100 })
+	f := newFixture(t, func(c *Config) {
+		c.SummaryMaxBytes, c.StatusSummaryBytes = 2000, 2000
+		c.ResponseMaxBytes = 3100 + envelopeBytes
+	})
 	f.start(t, "s1", "a")
 	f.finish(t, "a", Result{Summary: strings.Repeat("x", 3000), Ref: strings.Repeat("r", 500)})
 	res, _ := f.m.Wait(background, "s1", nil, 0)

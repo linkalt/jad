@@ -226,7 +226,10 @@ func TestTagsForeignRefresh(t *testing.T) {
 func TestTagsBudgets(t *testing.T) {
 	for _, value := range []string{strings.Repeat("a", 1600), strings.Repeat("\"\\\n\t\x00<>&", 80), strings.Repeat("日本語😀", 160)} {
 		t.Run(value[:1], func(t *testing.T) {
-			f := newFixture(t, func(c *Config) { c.SummaryMaxBytes = 512; c.ResponseMaxBytes = 512 + EntryOverheadBytes })
+			f := newFixture(t, func(c *Config) {
+				c.SummaryMaxBytes = 512
+				c.ResponseMaxBytes = 512 + envelopeBytes + EntryOverheadBytes
+			})
 			want := []string{value}
 			if err := f.m.Register(Registration{ID: "a", Owner: "s1", Kind: "fake", Tags: want}); err != nil {
 				t.Fatal(err)
@@ -269,7 +272,10 @@ func TestTagsBudgets(t *testing.T) {
 }
 
 func TestTagsPagination(t *testing.T) {
-	f := newFixture(t, func(c *Config) { c.SummaryMaxBytes = 512; c.ResponseMaxBytes = 512 + EntryOverheadBytes })
+	f := newFixture(t, func(c *Config) {
+		c.SummaryMaxBytes = 256
+		c.ResponseMaxBytes = 256 + envelopeBytes + EntryOverheadBytes
+	})
 	want := []string{strings.Repeat("\"日本\n", 65)}
 	for _, id := range []string{"a", "b", "c"} {
 		if err := f.m.Register(Registration{ID: id, Owner: "s1", Kind: "fake", Tags: want}); err != nil {
@@ -369,7 +375,10 @@ func TestTagsEntryFitOrderAndCopies(t *testing.T) {
 }
 
 func TestWaitEntryIncludesSeparator(t *testing.T) {
-	f := newFixture(t, func(c *Config) { c.SummaryMaxBytes = 512; c.ResponseMaxBytes = 512 + EntryOverheadBytes })
+	f := newFixture(t, func(c *Config) {
+		c.SummaryMaxBytes = 512
+		c.ResponseMaxBytes = 512 + envelopeBytes + EntryOverheadBytes
+	})
 	// Tags can use all fixed-field allowance, leaving an entry that fits exactly but
 	// still needs its separator. It must be cut and delivered, never deferred forever.
 	budget := int(f.m.cfg.ResponseMaxBytes) - envelopeBytes
@@ -388,7 +397,10 @@ func TestWaitEntryIncludesSeparator(t *testing.T) {
 }
 
 func TestListTagsIncludeSeparator(t *testing.T) {
-	f := newFixture(t, func(c *Config) { c.SummaryMaxBytes = 512; c.ResponseMaxBytes = 512 + EntryOverheadBytes })
+	f := newFixture(t, func(c *Config) {
+		c.SummaryMaxBytes = 512
+		c.ResponseMaxBytes = 512 + envelopeBytes + EntryOverheadBytes
+	})
 	budget := int(f.m.cfg.ResponseMaxBytes) - envelopeBytes
 	f.start(t, "s1", "a")
 	f.m.mu.Lock()

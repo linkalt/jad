@@ -2,15 +2,16 @@
 
 - **Task Key (`code_context`):** `AUDIT-P1b`
 - **Baseline Commit:** `1e8b802c`
-- **Fix commits (in order):** `7cdd12ee`, `13211484`, `d7d47f4e`, `a7ead176`, `d7a37dd7`, `0afc1b31`, `bb8ea1e2`, then this docs-only commit
+- **Fix commits (in order):** `7cdd12ee`, `13211484`, `d7d47f4e`, `a7ead176`, `d7a37dd7`, `0afc1b31`, `bb8ea1e2`, then this docs-only commit (round 1 ledger); round 2 fixes: `af5402b2`, `27fa6964`, `78e3b480`, and the Step 12 commit (config check, DECISIONS.md, this report)
 - **Scope:** `internal/asyncmgr` plus the `internal/app` profile-message recovery path touched by AF-1-8 (Step 5b).
 - **Auditors:** sol and opus (neon and deepseek were unavailable by the user's constraint for this task).
 - **User instruction:** audit, fix including low priority and non-blocking findings, commit, then commit the audit.
-- **Status:** fixes committed (Steps 1–6, 5b); verification audit and the performance comparison are pending.
+- **Status:** round 1 and round 2 fixes committed (Steps 1–6, 5b, 9–12); the second verification audit and the performance comparison are pending.
 
 ## Audit rounds
 - **DISCOVERY_AUDIT round 1:** sol and opus reported findings; the Decider synthesis and ledger are in `tmp/AT-002/decider_plan_3.md` (AF-1-1..23).
-- **VERIFICATION_AUDIT:** pending.
+- **VERIFICATION_AUDIT round 1:** found AF-2-1..8; the ledger and decisions D21–D28 are in `tmp/AT-002/decider_plan_4.md`.
+- **VERIFICATION_AUDIT round 2:** pending.
 
 ## Findings and disposition (AF ledger)
 | AF | Finding | Disposition | FIX SHA |
@@ -38,6 +39,36 @@
 | AF-1-21 | Wait delivery holds ioMu across up to wait_max_signals record rewrites | DEFER: the ioMu hold is the Close/commit ordering invariant (#4 shutFiles comment); not measured | — |
 | AF-1-22 | No directory fsync after rename (power-loss durability) | DEFER: process crashes are covered by the rebuild/adopt design; power-loss guarantees need a platform-specific directory sync (not portable to Windows) and a product-level choice; outside the defect scope | — |
 | AF-1-23 | Unreadable record files are never cleaned up | REJECT: "unreadable" includes a valid record of another record version (a newer server sharing the folder); deleting or quarantining it would destroy that server's data. The per-Open warning is the intended outcome | — |
+
+## Round 2 ledger (VERIFICATION_AUDIT round 1)
+| AF | Finding | Disposition | FIX SHA |
+|---|---|---|---|
+| AF-2-1 | A Wait's own prune could remove a row it was delivering and retire its result file, so the caller got a Ref that was gone | FIX (D21, D21a) | `af5402b2` |
+| AF-2-2 | StopMany consumed each terminal entry before looking up the next id, so the prune could remove a requested id (ErrUnknownHandle); Stop had the AF-2-1 problem for its own Ref | FIX (D21): collect all entries, then one consume that protects every requested id | `af5402b2` |
+| AF-2-3 | Close set `closed` while a peer check was paused, the take-over verdict read false, and `Complete(lost)` wrote a stale record over the new owner's | FIX (D22): the verdict comes from the decisive record read, only the cache move is gated | `27fa6964` |
+| AF-2-4 | endForeign unlinked a record it could not read (for example a newer version) when `after == endRemove` | FIX (D23): an unreadable record is forgotten in memory only | `27fa6964` |
+| AF-2-5 | ReopenRecoveredQueued's index flush could coalesce, so success returned while index.json still had the old compact read row | FIX (D24): blocking indexMu before ioMu, synchronous write, drain of requested writes. A failed write stays a known limit (D25) | `78e3b480` |
+| AF-2-6 | DECISIONS.md said shutdown keeps the plain `Stop` and that every other refusal deletes the record; both contradicted the code | FIX (D28): both bullets edited in place | this commit (Step 12) |
+| AF-2-7 | A handle reopened after `endDeadForeign` kept `m.foreign[id]`, so Stop refused it with ErrForeignHandle later | FIX (D26): the entry is removed under mu before the row is changed, after the capacity check | `78e3b480` |
+| AF-2-8 | Validate's response budget left out the 256-byte envelope, so `detailLimit()` was negative for response_max_bytes in [summary+1024, summary+1279] | FIX (D27): the minimum is summary_max_bytes + 1280 (`envelopeBytes + EntryOverheadBytes`) | this commit (Step 12) |
+
+### Decisions of round 2
+- **D21 / D21a:** a row whose entry the current call returns is never removed by that call's prune; older unprotected rows go in its place. D21a: "unprotected" also includes newer rows that were already read (oldest first), so the keep_finished bound holds right after the call when enough unprotected rows exist, at the cost that a newer read row can be retired instead of an older delivered one. MarkRead and reset stay unprotected.
+- **D22:** the take-over verdict does not depend on whether the cache may be updated; a nil `Server` keeps D10.
+- **D23:** endForeign never unlinks a record it could not read.
+- **D24:** reopen's index write is a barrier (order indexMu → ioMu → mu).
+- **D26:** a reopened handle is no longer foreign.
+- **D27:** `response_max_bytes` must be at least `summary_max_bytes + 1280`; a config in the old gap [+1024, +1279] now fails to load, as for AF-1-13. `sample/schemes/settings/setting.schema.json` states 1280.
+- **D28:** the two DECISIONS.md bullets above, edited in place with an "(AT-002)" note.
+
+### Known limits (round 2)
+- **D25:** a failed index write (a filesystem error, only logged) can still leave a stale compact row after a reopen. Same class as D11 and AF-1-22.
+- **No automatic retry after a capacity refusal (D19):** a profile message kept because reopen returned `ErrCapacity` is retried only at the next recovery scan (normally the next start), within its deadlines. Nothing re-dispatches it when a slot frees.
+
+### Test notes (round 2)
+- The unreadable-record test was changed for D23: the file must stay byte-identical instead of being removed.
+- The D26 test reads the row state directly, not through `Status`.
+- D27: the exact-limit test and the oversized-first-entry test use the new minimum. Several tests that used `summary + EntryOverheadBytes` as a tight budget now add `envelopeBytes`; the two that depend on the exact budget (worst-case entry, tags pagination) lower `summary_max_bytes` to 256 so the budget they check is the same as before.
 
 ## Known limits
 - **Cross-process takeover (D11):** after AF-1-4 (D10) a peer re-reads the record and judges liveness on the record's server. The window between that read and the write that follows is not closed: the package takes no cross-process lock by design, and the same-instant duplicate-delivery trade-off is already accepted. This is a known limit (DEFER).

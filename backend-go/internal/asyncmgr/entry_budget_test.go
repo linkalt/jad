@@ -10,8 +10,8 @@ import (
 // that Validate guarantees, and wait and status must deliver it rather than defer it.
 func TestWorstCaseEntryWithBothResumeFieldsFitsWaitAndStatus(t *testing.T) {
 	f := newFixture(t, func(c *Config) {
-		c.SummaryMaxBytes = 512
-		c.ResponseMaxBytes = 512 + EntryOverheadBytes
+		c.SummaryMaxBytes = 256
+		c.ResponseMaxBytes = 256 + envelopeBytes + EntryOverheadBytes
 	})
 	budget := int(f.m.cfg.ResponseMaxBytes) - envelopeBytes
 	summary := strings.Repeat("s", 64)
@@ -42,7 +42,7 @@ func TestWorstCaseEntryWithBothResumeFieldsFitsWaitAndStatus(t *testing.T) {
 func TestOverBudgetEntryDropsConfigNoteFirstAndKeepsResumedFrom(t *testing.T) {
 	f := newFixture(t, func(c *Config) {
 		c.SummaryMaxBytes = 512
-		c.ResponseMaxBytes = 512 + EntryOverheadBytes
+		c.ResponseMaxBytes = 512 + envelopeBytes + EntryOverheadBytes
 	})
 	f.start(t, "s1", "a")
 	summary := strings.Repeat("s", 400)

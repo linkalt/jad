@@ -162,8 +162,10 @@ func (c Config) Validate() error {
 		return fmt.Errorf("status_summary_max_bytes must be greater than or equal to summary_max_bytes")
 	}
 	// ResponseMaxBytes is at least 1 here, so the subtraction cannot wrap, as the sum could.
-	if c.ResponseMaxBytes-EntryOverheadBytes < c.SummaryMaxBytes {
-		return fmt.Errorf("response_max_bytes must be at least summary_max_bytes + %d so one full entry fits", EntryOverheadBytes)
+	// The envelope is reserved in every response (detailLimit), so one full entry must fit
+	// after it as well.
+	if c.ResponseMaxBytes-envelopeBytes-EntryOverheadBytes < c.SummaryMaxBytes {
+		return fmt.Errorf("response_max_bytes must be at least summary_max_bytes + %d so one full entry fits", envelopeBytes+EntryOverheadBytes)
 	}
 	if c.LatestTotalBytes < c.LatestBytes {
 		return fmt.Errorf("latest_total_bytes must be greater than or equal to latest_bytes")

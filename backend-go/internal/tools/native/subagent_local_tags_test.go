@@ -481,7 +481,7 @@ func TestSubagentLocalTagsNoParentInheritance(t *testing.T) {
 
 func TestSubagentLocalTagsTightAsyncOutput(t *testing.T) {
 	config := asyncmgr.DefaultConfig()
-	config.ResponseMaxBytes = config.SummaryMaxBytes + asyncmgr.EntryOverheadBytes
+	config.ResponseMaxBytes = config.SummaryMaxBytes + asyncmgr.EntryOverheadBytes + 256 // 256: the envelope asyncmgr reserves in every response
 	settings := localTagsSettings(agentNamed("explore"))
 	settings.MaxTagChars = 200
 	release := make(chan struct{})
