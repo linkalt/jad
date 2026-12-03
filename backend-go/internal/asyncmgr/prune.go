@@ -204,8 +204,12 @@ func (m *Manager) enforceUnreadLocked(owner string) pruneWork {
 
 // pruneLocked expires old unread signals and removes terminal, read records beyond
 // keep_finished or older than retention_days. Live handles and unread signals younger
-// than the TTL are never touched by the count rule.
-func (m *Manager) pruneLocked(now time.Time) pruneWork {
+// than the TTL are never touched by the count rule. The rows named in keep are never removed
+// by this pass, by either rule (a call that is returning their entries to its caller, whose
+// Ref must outlive the call): the excess is still counted over every finished row, so the
+// next unprotected rows go in their place, and the kept rows become removable at the next
+// prune.
+func (m *Manager) pruneLocked(now time.Time, keep ...string) pruneWork {
 	var w pruneWork
 	if m.finished <= int(m.cfg.KeepFinished) && (m.nextExpiry.IsZero() || now.Before(m.nextExpiry)) {
 		return w
@@ -237,17 +241,32 @@ func (m *Manager) pruneLocked(now time.Time) pruneWork {
 		}
 		return finished[i].id < finished[j].id
 	})
-	drop := 0
-	if excess := int64(len(finished)) - m.cfg.KeepFinished; excess > 0 {
-		drop = int(excess)
+	excess := 0
+	if e := int64(len(finished)) - m.cfg.KeepFinished; e > 0 {
+		excess = int(e)
 	}
-	if m.cfg.RetentionDays > 0 {
-		cutoff := now.Add(-DaysDuration(m.cfg.RetentionDays))
-		for drop < len(finished) && finished[drop].changed.Before(cutoff) {
-			drop++
+	retention := m.cfg.RetentionDays > 0
+	var cutoff time.Time
+	if retention {
+		cutoff = now.Add(-DaysDuration(m.cfg.RetentionDays))
+	}
+	var kept map[string]struct{}
+	if len(keep) > 0 {
+		kept = make(map[string]struct{}, len(keep))
+		for _, id := range keep {
+			kept[id] = struct{}{}
 		}
 	}
-	for _, r := range finished[:drop] {
+	// finished is oldest first: the excess goes first, then the rows past the retention.
+	for _, r := range finished {
+		if _, ok := kept[r.id]; ok {
+			continue
+		}
+		if excess > 0 {
+			excess--
+		} else if !retention || !r.changed.Before(cutoff) {
+			break
+		}
 		w.remove(r)
 		m.forgetLocked(r)
 	}

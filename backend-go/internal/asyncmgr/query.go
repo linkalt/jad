@@ -194,8 +194,9 @@ func (m *Manager) Status(owner, id string) (Entry, error) {
 
 // Stop asks the driver to stop a live handle and waits up to StopWait for it to report.
 // It is idempotent: an ended handle returns its terminal entry. Returning a terminal
-// entry consumes that handle's unread signal. If the driver has not reported by then the
-// entry is still live and the stop is in progress. A live handle another running server
+// entry consumes that handle's unread signal; that call's prune leaves the handle's own row
+// (and its result file) alone, so the returned Ref is still there. If the driver has not
+// reported by then the entry is still live and the stop is in progress. A live handle another running server
 // owns is refused at once (ErrForeignHandle): no driver here knows its run, so a stop would
 // only wait out StopWait.
 func (m *Manager) Stop(ctx context.Context, owner, id, reason string) (Entry, error) {
@@ -224,7 +225,8 @@ func (m *Manager) Stop(ctx context.Context, owner, id, reason string) (Entry, er
 		return Entry{}, err
 	}
 	if entry.State.Terminal() {
-		m.consume(id)
+		// The returned Ref must outlive this call: the prune of the read mark keeps the row.
+		m.consume(true, id)
 	}
 	return entry, nil
 }
@@ -239,7 +241,9 @@ type StopResult struct {
 // StopMany stops several handles of owner like Stop does for one, with the same per-handle
 // outcome and error. Every live handle is signaled at once, then all of them share one
 // StopWait, so a batch of slow handles waits once, not once per handle. The result has one
-// element per id, in the order of ids; an id given twice is signaled once.
+// element per id, in the order of ids; an id given twice is signaled once. The entries are
+// taken first, then all the signals are consumed at once, and that prune leaves every
+// requested row alone, as in Stop.
 func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reason string) []StopResult {
 	if len(ids) == 0 {
 		return nil
@@ -281,22 +285,28 @@ func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reas
 		}
 		m.awaitAllTerminal(ctx, waitFor)
 	}
+	// Every entry is taken before any consume, and every requested signal is consumed in one
+	// commit whose prune keeps the requested rows, so the consume of one id cannot remove
+	// another id's row or its Ref.
+	var consume []string
 	consumed := make(map[string]bool, len(ids))
 	for i := range results {
 		if results[i].Err != nil {
 			continue
 		}
-		id := results[i].ID
-		entry, err := m.Status(owner, id)
+		entry, err := m.Status(owner, results[i].ID)
 		if err != nil {
 			results[i].Err = err
 			continue
 		}
 		results[i].Entry = entry
-		if entry.State.Terminal() && !consumed[id] {
-			consumed[id] = true
-			m.consume(id)
+		if entry.State.Terminal() && !consumed[results[i].ID] {
+			consumed[results[i].ID] = true
+			consume = append(consume, results[i].ID)
 		}
+	}
+	if len(consume) > 0 {
+		m.consume(true, consume...)
 	}
 	return results
 }
@@ -346,19 +356,29 @@ func (m *Manager) MarkRead(owner, id string) {
 	mine := r != nil && r.owner == owner
 	m.mu.Unlock()
 	if mine {
-		m.consume(id)
+		m.consume(false, id)
 	}
 }
 
-func (m *Manager) consume(id string) {
+// consume marks the unread signals of ids read, in one commit. The signals just read are
+// finished rows now: the count rule applies to them in the same commit. keep says the
+// caller returns the entries of ids, so those rows stay through that prune (pruneLocked).
+func (m *Manager) consume(keep bool, ids ...string) {
 	m.commit(false, func() pruneWork {
-		r := m.rows[id]
-		if r == nil || !r.unread {
-			return pruneWork{}
+		var work pruneWork
+		for _, id := range ids {
+			if r := m.rows[id]; r != nil && r.unread {
+				work.flips = append(work.flips, m.markReadLocked(r, false))
+			}
 		}
-		// The signal just read is a finished row now: the count rule applies to it.
-		work := pruneWork{flips: []flip{m.markReadLocked(r, false)}}
-		work.merge(m.pruneLocked(m.opts.Now()))
+		if len(work.flips) == 0 {
+			return work
+		}
+		var protect []string
+		if keep {
+			protect = ids
+		}
+		work.merge(m.pruneLocked(m.opts.Now(), protect...))
 		return work
 	})
 }

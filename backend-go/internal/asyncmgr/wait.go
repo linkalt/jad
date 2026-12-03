@@ -209,7 +209,9 @@ func (m *Manager) deliverIOLocked(result *WaitResult, flips []flip, prune pruneW
 
 // popLocked takes the ready signals of owner (inside scope when scope is set) within the
 // count and byte limits and marks them read. It also returns the prune work the marks make
-// due: the signals read are finished rows now, and the count rule applies to them.
+// due: the signals read are finished rows now, and the count rule applies to them, except
+// that the rows of the signals taken stay (their Ref goes out with this result) and become
+// removable at the next prune.
 func (m *Manager) popLocked(owner string, scope map[string]struct{}) (WaitResult, []flip, pruneWork) {
 	var result WaitResult
 	s := m.owners[owner]
@@ -263,7 +265,12 @@ func (m *Manager) popLocked(owner string, scope map[string]struct{}) (WaitResult
 	}
 	var prune pruneWork
 	if len(flips) > 0 {
-		prune = m.pruneLocked(m.opts.Now())
+		// The entries of this call carry the Ref of their rows: those rows stay for it.
+		delivered := make([]string, len(flips))
+		for i, f := range flips {
+			delivered[i] = f.id
+		}
+		prune = m.pruneLocked(m.opts.Now(), delivered...)
 	}
 	return result, flips, prune
 }
