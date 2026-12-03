@@ -23,7 +23,28 @@ var ErrNotReopenable = errors.New("handle did not end by a restart or the server
 // refused as Register is (a *CapacityError, errors.Is ErrCapacity), and stays as it was. A
 // closed manager reopens none (ErrClosed).
 // Recover itself still ends every such handle as lost at Open; only this call reopens one.
+//
+// The index is written before a reopen returns: a start that found index.json still listing
+// the old read row would trust it and ignore the queued record. The call therefore holds
+// indexMu (taken first, the lock order), so a writer that is already inside it finishes
+// before the new rows are written, and it serves the index writes others asked for meanwhile.
 func (m *Manager) ReopenRecoveredQueued(id, owner string, kind Kind) error {
+	m.indexMu.Lock()
+	err := m.reopenRecoveredQueued(id, owner, kind)
+	if err == nil {
+		m.indexDirty.Store(true)
+	}
+	m.drainIndexLocked()
+	m.indexMu.Unlock()
+	if m.indexDirty.Load() {
+		m.flushIndexNow()
+	}
+	return err
+}
+
+// reopenRecoveredQueued is ReopenRecoveredQueued's work, with indexMu held by the caller,
+// which writes the index after a nil return.
+func (m *Manager) reopenRecoveredQueued(id, owner string, kind Kind) error {
 	m.ioMu.Lock()
 	m.mu.Lock()
 	r, err := m.reopenableLocked(id, owner, kind)
@@ -77,6 +98,13 @@ func (m *Manager) ReopenRecoveredQueued(id, owner string, kind Kind) error {
 		m.ioMu.Unlock()
 		return err
 	}
+	// Another server's handle that the dead-peer check ended and this call reopens is this
+	// server's now: left in the cache, the next check would move it to this server's own
+	// identity, and Stop and the cancels would then leave it alone as a foreign handle.
+	if _, foreign := m.foreign[id]; foreign {
+		delete(m.foreign, id)
+		m.foreignN.Store(int32(len(m.foreign)))
+	}
 	m.mutateLocked(r, func(r *row) {
 		r.state, r.ok, r.changed, r.unread, r.after, r.progress = StateQueued, false, now, false, endKeep, nil
 	})
@@ -88,9 +116,6 @@ func (m *Manager) ReopenRecoveredQueued(id, owner string, kind Kind) error {
 		m.opts.Logger.Warn("reopened async record not saved", "handle", id, "error", err)
 	}
 	m.ioMu.Unlock()
-	// Not the delayed write: a start that found an index still listing the old read row
-	// would trust it and ignore this queued record.
-	m.flushIndexNow()
 	return nil
 }
 

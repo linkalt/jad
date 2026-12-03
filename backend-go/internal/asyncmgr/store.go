@@ -216,13 +216,20 @@ func (m *Manager) flushIndexNow() {
 		if !m.indexMu.TryLock() {
 			return
 		}
-		for m.indexDirty.Swap(false) {
-			m.flushIndex()
-		}
+		m.drainIndexLocked()
 		m.indexMu.Unlock()
 		if !m.indexDirty.Load() {
 			return
 		}
+	}
+}
+
+// drainIndexLocked writes the index until no request is left. The caller holds indexMu and
+// does not hold ioMu; a request made while it ran (a failed TryLock in flushIndexNow) is
+// served here, so whoever holds indexMu must drain before it releases it.
+func (m *Manager) drainIndexLocked() {
+	for m.indexDirty.Swap(false) {
+		m.flushIndex()
 	}
 }
 

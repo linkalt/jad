@@ -85,7 +85,8 @@ type Manager struct {
 	// ioMu serializes file writes. Lock order: indexMu, ioMu, then mu. Nothing takes ioMu
 	// while holding mu, and nothing takes indexMu (other than with TryLock) while holding
 	// ioMu. A change whose files must match it (commit, Complete, Register) holds ioMu from
-	// the in-memory change until its files are written.
+	// the in-memory change until its files are written. Only shutFiles and
+	// ReopenRecoveredQueued take indexMu with a blocking Lock (both before ioMu).
 	ioMu sync.Mutex
 	// ioClosed (guarded by ioMu) is set by Close once the final index is written; later
 	// record, removal and index writes are skipped so nothing touches the folder after Close.
