@@ -79,7 +79,9 @@ func (m *Manager) ReopenRecoveredQueued(id, owner string, kind Kind) error {
 		m.opts.Logger.Warn("reopened async record not saved", "handle", id, "error", err)
 	}
 	m.ioMu.Unlock()
-	m.writeIndex()
+	// Not the delayed write: a start that found an index still listing the old read row
+	// would trust it and ignore this queued record.
+	m.flushIndexNow()
 	return nil
 }
 

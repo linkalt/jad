@@ -17,6 +17,9 @@ const (
 	indexFile    = "index.json"
 	indexVersion = 1
 	tempPrefix   = ".tmp-"
+	// staleTempAge is how old a temp file must be before Open removes it as the leftover
+	// of a crash (an atomic write takes milliseconds).
+	staleTempAge = time.Hour
 )
 
 // indexRow is the compact form of a handle kept in index.json: enough for list and for
@@ -277,7 +280,9 @@ func (m *Manager) readIndex() ([]indexRow, bool) {
 }
 
 // recordNames lists the ids that have a record file (names only, no file is opened) and
-// removes temp files an earlier crash left behind.
+// removes temp files an earlier crash left behind. A temp file younger than staleTempAge
+// stays: it may be the in-flight atomic write of another live server on the same folder,
+// whose rename would fail if the file were gone.
 func (m *Manager) recordNames() []string {
 	entries, err := os.ReadDir(m.dir)
 	if err != nil {
@@ -288,7 +293,9 @@ func (m *Manager) recordNames() []string {
 		name := entry.Name()
 		switch {
 		case strings.HasPrefix(name, tempPrefix):
-			_ = os.Remove(filepath.Join(m.dir, name))
+			if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > staleTempAge {
+				_ = os.Remove(filepath.Join(m.dir, name))
+			}
 		case name == indexFile || entry.IsDir() || !strings.HasSuffix(name, ".json"):
 		default:
 			if id := strings.TrimSuffix(name, ".json"); idPattern.MatchString(id) {

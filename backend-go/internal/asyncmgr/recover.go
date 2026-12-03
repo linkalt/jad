@@ -18,12 +18,22 @@ func (m *Manager) recover() error {
 	now := m.opts.Now()
 	indexed, ok := m.readIndex()
 	var loaded []Record
+	// One directory listing serves both paths: the names are cheap, no file is opened.
+	names := m.recordNames()
 	if ok {
+		present := make(map[string]struct{}, len(names))
+		for _, id := range names {
+			present[id] = struct{}{}
+		}
 		for _, ir := range indexed {
 			r := &row{id: ir.ID, owner: ir.Owner, kind: ir.Kind, state: ir.State, ok: ir.OK, label: ir.Label, tags: slices.Clone(ir.Tags),
 				started: ir.Started, changed: ir.Changed, unread: ir.Unread, overflow: ir.Overflow, ref: ir.Ref}
 			if r.state.Terminal() && !r.unread {
-				m.addRowLocked(r)
+				// A compact row is trusted without opening its record, but a record that is
+				// gone (deleted or pruned after the delayed index) is not brought back.
+				if _, has := present[ir.ID]; has {
+					m.addRowLocked(r)
+				}
 				continue
 			}
 			rec, err := m.readRecord(ir.ID)
@@ -31,16 +41,23 @@ func (m *Manager) recover() error {
 				m.opts.Logger.Warn("async record unreadable; dropped", "handle", ir.ID, "error", err)
 				continue
 			}
-			// A full record outranks the delayed index, including its metadata.
+			// A full record outranks the delayed index, including its state and signal: the
+			// record is written before the index, so a crash in between leaves the index behind.
+			r.state, r.ok, r.unread, r.overflow = rec.State, rec.OK, rec.Unread, rec.Overflow
+			if rec.State.Terminal() && !rec.EndedAt.IsZero() {
+				r.changed = rec.EndedAt
+			}
 			r.tags = slices.Clone(rec.Tags)
 			r.ref = rec.Ref
-			r.rec = &rec
+			if r.unread || !r.state.Terminal() {
+				r.rec = &rec
+			}
 			loaded = append(loaded, rec)
 			m.addRowLocked(r)
 		}
 		// Record files the index does not know (written after its last rewrite) are
-		// read too: the names are cheap, and an unknown file is always opened.
-		for _, id := range m.recordNames() {
+		// read too: an unknown file is always opened.
+		for _, id := range names {
 			if m.rows[id] != nil {
 				continue
 			}
@@ -49,7 +66,6 @@ func (m *Manager) recover() error {
 			}
 		}
 	} else {
-		names := m.recordNames()
 		for _, id := range names {
 			if rec, err := m.readRecord(id); err == nil {
 				loaded = append(loaded, m.adopt(rec))
@@ -61,21 +77,7 @@ func (m *Manager) recover() error {
 	sort.Slice(loaded, func(i, j int) bool { return loaded[i].ID < loaded[j].ID })
 	for _, rec := range loaded {
 		r := m.rows[rec.ID]
-		if rec.State.Terminal() {
-			// The record is written before the delayed index, so a crash in between leaves
-			// the index row live for a handle that already finished.
-			if r != nil && !r.state.Terminal() {
-				m.mutateLocked(r, func(r *row) {
-					r.state, r.ok, r.changed, r.unread = rec.State, rec.OK, rec.EndedAt, rec.Unread
-				})
-				r.ref = rec.Ref
-				if !rec.Unread {
-					r.rec = nil
-				}
-			}
-			continue
-		}
-		if r == nil {
+		if rec.State.Terminal() || r == nil {
 			continue
 		}
 		if m.foreignLive(rec) {
