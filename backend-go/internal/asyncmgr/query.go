@@ -155,13 +155,27 @@ func (m *Manager) List(q ListQuery) (ListResult, error) {
 // summary comes from its driver (Detailer) when it has one, cut to status_summary_max_bytes and
 // to the response budget.
 func (m *Manager) Status(owner, id string) (Entry, error) {
+	entry, _, err := m.statusRow(owner, id, nil)
+	return entry, err
+}
+
+// statusRow is Status that also returns the row the entry stands for, so a caller that acts on
+// the handle afterwards (Stop, StopMany) acts on that row and not on a handle that took the id
+// after it (AT-002 D43). Everything the entry shows is of that row: a record read from the file
+// that is another generation of the id (owner, kind or start differ) is not used, the entry is
+// then the row's own in-memory view; and a Detailer's live text is used only while the row is
+// still the one the id names, because the driver answers for whichever handle holds the id now.
+// want, when set, is the row the caller already authorised (Stop, StopMany): any other row under
+// the id, even of the same owner, is a handle that is gone.
+func (m *Manager) statusRow(owner, id string, want *row) (Entry, *row, error) {
 	m.endDeadForeign()
 	m.mu.Lock()
 	r := m.rows[id]
-	if r == nil || r.owner != owner {
+	if r == nil || r.owner != owner || (want != nil && r != want) {
 		m.mu.Unlock()
-		return Entry{}, fmt.Errorf("%w: %q", ErrUnknownHandle, id)
+		return Entry{}, nil, fmt.Errorf("%w: %q", ErrUnknownHandle, id)
 	}
+	kind, started := r.kind, r.started
 	var rec Record
 	have := r.rec != nil
 	if have {
@@ -172,24 +186,44 @@ func (m *Manager) Status(owner, id string) (Entry, error) {
 	m.mu.Unlock()
 
 	if !have {
+		if m.beforeStatusRead != nil {
+			m.beforeStatusRead(id)
+		}
 		var err error
 		if rec, err = m.readRecord(id); err != nil {
 			m.opts.Logger.Warn("async record unreadable", "handle", id, "error", err)
-			return fitEntry(fallback, int(m.cfg.ResponseMaxBytes)-envelopeBytes), nil
+			return fitEntry(fallback, int(m.cfg.ResponseMaxBytes)-envelopeBytes), r, nil
+		}
+		if rec.Owner != owner || rec.Kind != kind || !rec.StartedAt.Equal(started) {
+			// The file is another generation of the id (the row was forgotten and the id
+			// registered again): not this handle's record.
+			return fitEntry(fallback, int(m.cfg.ResponseMaxBytes)-envelopeBytes), r, nil
 		}
 	}
 	limit := int(m.cfg.StatusSummaryBytes)
 	// The result a driver stored in the record outranks its live view: the view is cut to the
 	// status limit, the stored result only to the response budget, as wait delivers it.
+	live := false
 	if detailer, ok := driver.(Detailer); ok && rec.Detail == "" {
 		if text := detailer.Detail(id, limit); text != "" {
 			// The live view replaces the summary, so the stored summary's cut says nothing
 			// about it: only the driver's own cut (SrcCut) can.
 			rec.Summary, rec.Detail, rec.Cut = text, "", rec.SrcCut
+			live = true
+		}
+	}
+	if live || !have {
+		// What was read or asked after mu was released is the row's only while the row still
+		// holds the id; if it does not, the entry is the row's own view from above.
+		m.mu.Lock()
+		same := m.rows[id] == r
+		m.mu.Unlock()
+		if !same {
+			return fitEntry(fallback, int(m.cfg.ResponseMaxBytes)-envelopeBytes), r, nil
 		}
 	}
 	entry := entryOf(rec, limit, m.detailLimit())
-	return fitEntry(entry, int(m.cfg.ResponseMaxBytes)-envelopeBytes), nil
+	return fitEntry(entry, int(m.cfg.ResponseMaxBytes)-envelopeBytes), r, nil
 }
 
 // Stop asks the driver to stop a live handle and waits up to StopWait for it to report.
@@ -198,7 +232,9 @@ func (m *Manager) Status(owner, id string) (Entry, error) {
 // (and its result file) alone, so the returned Ref is still there. If the driver has not
 // reported by then the entry is still live and the stop is in progress. A live handle
 // another running server owns is refused at once (ErrForeignHandle): no driver here knows
-// its run, so a stop would only wait out StopWait.
+// its run, so a stop would only wait out StopWait. The handle is the one the id named when Stop
+// checked it: if it is gone by the time Stop answers and a new handle holds the id, the answer is
+// ErrUnknownHandle and the new handle's signal is not consumed.
 func (m *Manager) Stop(ctx context.Context, owner, id, reason string) (Entry, error) {
 	m.endDeadForeign()
 	m.mu.Lock()
@@ -220,13 +256,13 @@ func (m *Manager) Stop(ctx context.Context, owner, id, reason string) (Entry, er
 		stopHandle(driver, id, key, reason)
 		m.awaitTerminal(ctx, id)
 	}
-	entry, err := m.Status(owner, id)
+	entry, held, err := m.statusRow(owner, id, r)
 	if err != nil {
 		return Entry{}, err
 	}
 	if entry.State.Terminal() {
 		// The returned Ref must outlive this call: the prune of the read mark keeps the row.
-		m.consume(true, id)
+		m.consume(true, held)
 	}
 	return entry, nil
 }
@@ -255,6 +291,9 @@ func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reas
 		driver  Driver
 	}
 	var signal []target
+	// authorised is the row each valid id named when it was checked; the entries and the consume
+	// below are of those rows only (AT-002 D43).
+	authorised := make([]*row, len(ids))
 	seen := make(map[string]bool, len(ids))
 	m.mu.Lock()
 	for i, id := range ids {
@@ -269,6 +308,7 @@ func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reas
 			results[i].Err = fmt.Errorf("%w: %q (pid %d)", ErrForeignHandle, id, server.PID)
 			continue
 		}
+		authorised[i] = r
 		driver := m.drivers[r.kind]
 		if live && driver != nil && !seen[id] {
 			seen[id] = true
@@ -288,13 +328,13 @@ func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reas
 	// Every entry is taken before any consume, and every requested signal is consumed in one
 	// commit whose prune keeps the requested rows, so the consume of one id cannot remove
 	// another id's row or its Ref.
-	var consume []string
+	var consume []*row
 	consumed := make(map[string]bool, len(ids))
 	for i := range results {
 		if results[i].Err != nil {
 			continue
 		}
-		entry, err := m.Status(owner, results[i].ID)
+		entry, held, err := m.statusRow(owner, results[i].ID, authorised[i])
 		if err != nil {
 			results[i].Err = err
 			continue
@@ -302,7 +342,7 @@ func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reas
 		results[i].Entry = entry
 		if entry.State.Terminal() && !consumed[results[i].ID] {
 			consumed[results[i].ID] = true
-			consume = append(consume, results[i].ID)
+			consume = append(consume, held)
 		}
 	}
 	if len(consume) > 0 {
@@ -352,32 +392,46 @@ func (m *Manager) awaitAllTerminal(ctx context.Context, ids []string) {
 // returned to the model (a start tool that finished within wait_ms), so a later wait
 // does not deliver it again. An unknown id, another owner's handle or a read one is a no-op.
 func (m *Manager) MarkRead(owner, id string) {
-	m.mu.Lock()
-	r := m.rows[id]
-	mine := r != nil && r.owner == owner
-	m.mu.Unlock()
-	if mine {
-		m.consume(false, id)
-	}
+	// The owner is checked in the commit, in the same hold of mu as the mark, so a handle
+	// another owner registers under the id in between is never marked (AT-002 D43).
+	m.consumeIf(false, func(m *Manager) []*row {
+		if r := m.rows[id]; r != nil && r.owner == owner {
+			return []*row{r}
+		}
+		return nil
+	})
 }
 
-// consume marks the unread signals of ids read, in one commit. The signals just read are
+// consume marks the unread signals of rows read, in one commit. The signals just read are
 // finished rows now: the count rule applies to them in the same commit. keep says the
-// caller returns the entries of ids, so those rows stay through that prune (pruneLocked).
-func (m *Manager) consume(keep bool, ids ...string) {
+// caller returns the entries of rows, so those rows stay through that prune (pruneLocked).
+// rows are the rows the caller authorised: a row that no longer holds its id (forgotten, and
+// the id registered again) is left alone, together with the handle that holds the id now.
+func (m *Manager) consume(keep bool, rows ...*row) {
+	m.consumeIf(keep, func(*Manager) []*row { return rows })
+}
+
+// consumeIf is consume for rows chosen under mu, inside the commit.
+func (m *Manager) consumeIf(keep bool, choose func(*Manager) []*row) {
+	if m.beforeConsume != nil {
+		m.beforeConsume()
+	}
 	m.commit(false, func() pruneWork {
 		var work pruneWork
-		for _, id := range ids {
-			if r := m.rows[id]; r != nil && r.unread {
+		var protect []string
+		for _, r := range choose(m) {
+			if m.rows[r.id] != r {
+				continue
+			}
+			if keep {
+				protect = append(protect, r.id)
+			}
+			if r.unread {
 				work.flips = append(work.flips, m.markReadLocked(r, false))
 			}
 		}
 		if len(work.flips) == 0 {
 			return work
-		}
-		var protect []string
-		if keep {
-			protect = ids
 		}
 		work.merge(m.pruneLocked(m.opts.Now(), protect...))
 		return work

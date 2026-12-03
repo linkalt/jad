@@ -95,6 +95,12 @@ type Manager struct {
 	// beforeRunningWrite is a test-only hook. It runs in MarkRunning after the state check and
 	// before the running record is written, with no lock held. Nil in production.
 	beforeRunningWrite func(id string)
+	// beforeStatusRead is a test-only hook. It runs in Status for a row whose record is not in
+	// memory, after mu is released and before the record is read, with no lock held. Nil in production.
+	beforeStatusRead func(id string)
+	// beforeConsume is a test-only hook. It runs in consume (Stop, StopMany, MarkRead)
+	// before the commit that marks the signals read, with no lock held. Nil in production.
+	beforeConsume func()
 	// beforeWaitTimeout is a test-only hook. It runs in Wait on the timeout branch, after the
 	// timer fires and before the context and the ready signals are checked, with no lock held.
 	// Nil in production.
@@ -512,11 +518,12 @@ func (m *Manager) MarkRunning(id string) {
 	}
 	// Complete may have run in the gap above and written a terminal record; the write is
 	// skipped then. skip runs under ioMu, so Complete's write cannot land between the re-check and this write.
+	// It is skipped too when the row is no longer r: the id was forgotten and registered again
+	// in the gap, and rec is the old generation's record, which must not replace the new one.
 	_ = m.writeRecordUnless(rec, func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		r := m.rows[id]
-		return r == nil || r.state.Terminal() || r.finishing
+		return m.rows[id] != r || r.state.Terminal() || r.finishing
 	})
 }
 
