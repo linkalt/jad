@@ -196,9 +196,9 @@ func (m *Manager) Status(owner, id string) (Entry, error) {
 // It is idempotent: an ended handle returns its terminal entry. Returning a terminal
 // entry consumes that handle's unread signal; that call's prune leaves the handle's own row
 // (and its result file) alone, so the returned Ref is still there. If the driver has not
-// reported by then the entry is still live and the stop is in progress. A live handle another running server
-// owns is refused at once (ErrForeignHandle): no driver here knows its run, so a stop would
-// only wait out StopWait.
+// reported by then the entry is still live and the stop is in progress. A live handle
+// another running server owns is refused at once (ErrForeignHandle): no driver here knows
+// its run, so a stop would only wait out StopWait.
 func (m *Manager) Stop(ctx context.Context, owner, id, reason string) (Entry, error) {
 	m.endDeadForeign()
 	m.mu.Lock()
@@ -306,6 +306,7 @@ func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reas
 		}
 	}
 	if len(consume) > 0 {
+		// Protects the consumed terminal ids only; a live or refused id has nothing to protect.
 		m.consume(true, consume...)
 	}
 	return results

@@ -64,7 +64,11 @@ func BenchmarkListPage10Of10kRows(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer m.Close()
+	// Closing is not part of the listing being measured.
+	defer func() {
+		b.StopTimer()
+		m.Close()
+	}()
 	_ = m.AddDriver(&fakeDriver{kind: "fake", m: m})
 	for _, id := range names("h", 10_000) {
 		_ = m.Register(Registration{ID: id, Owner: "s1", Kind: "fake"})
