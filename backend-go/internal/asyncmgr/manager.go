@@ -669,17 +669,21 @@ func (m *Manager) cancelEach(match func(*row) bool, reason string, afterOf func(
 			continue
 		}
 		d := m.drivers[r.kind]
-		if d == nil && !r.finishing {
+		_, foreign := m.foreign[r.id]
+		if d == nil && !r.finishing && !foreign {
 			continue
 		}
 		// The strongest end wins (endKeep < endRead < endRemove): a later cancel must
 		// not undo a reset's born-read end or a delete's removal. A finishing row is not
 		// stopped again, but Complete reads its end action once more before it commits,
-		// so a reset or delete that arrives meanwhile still applies to it.
+		// so a reset or delete that arrives meanwhile still applies to it. A foreign handle
+		// (another running server's) takes the end action the same way, for the end this
+		// server records when it takes that server's end, but is not stopped or counted:
+		// its driver is not here.
 		if after := afterOf(r); after > r.after {
 			r.after = after
 		}
-		if !r.finishing {
+		if !r.finishing && !foreign {
 			targets = append(targets, target{d, r.id, r.key})
 		}
 	}

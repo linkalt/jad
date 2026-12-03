@@ -143,9 +143,31 @@ func (m *Manager) checkForeign(readLive bool) {
 		}
 		sort.Strings(ids)
 		for _, id := range ids {
-			m.endForeign(id, alive)
+			m.endForeign(id, server, alive)
 		}
 	}
+}
+
+// retakenForeign reports a live foreign handle whose record names a server other than the
+// one the caller judged (server, the identity Open or the last check cached): that server
+// took the handle over (it reopened it, as ReopenRecoveredQueued does), so the cached
+// server's death, or its liveness, says nothing about it. The cache and the row's record
+// are moved to the record's server, and the handle is left for the next check to judge on
+// that server; ending it here would write lost over the new owner's record. A record that
+// names no server keeps the caller's judgement.
+func (m *Manager) retakenForeign(id string, server ServerID, rec Record) bool {
+	if rec.Server == nil || *rec.Server == server {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.rows[id]
+	if _, foreign := m.foreign[id]; !foreign || r == nil || m.closed || r.state.Terminal() || r.finishing {
+		return false
+	}
+	m.foreign[id] = *rec.Server
+	r.rec = &rec
+	return true
 }
 
 // pruneForeignLocked forgets the foreign handles that ended or are gone.
@@ -200,10 +222,13 @@ func (m *Manager) peerCheck() {
 // stale row. A reset or delete this server asked for meanwhile (r.after) still applies.
 // With alive the server still runs: only an end it recorded (a terminal or missing record)
 // is taken, and a live or unreadable record leaves the row as it is, still that server's.
-func (m *Manager) endForeign(id string, alive bool) {
+func (m *Manager) endForeign(id string, server ServerID, alive bool) {
 	rec, err := m.readRecord(id)
 	missing := errors.Is(err, fs.ErrNotExist)
 	unreadable := err != nil && !missing
+	if err == nil && !rec.State.Terminal() && m.retakenForeign(id, server, rec) {
+		return
+	}
 	if alive && (unreadable || (err == nil && !rec.State.Terminal())) {
 		return
 	}
