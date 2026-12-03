@@ -109,6 +109,9 @@ type Manager struct {
 	// beforeCompleteWrite is a test-only hook. It runs in Complete after the handle is
 	// claimed and before ioMu is taken, with no lock held. Nil in production.
 	beforeCompleteWrite func(id string)
+	// afterForeignRead is a test-only hook. It runs in endForeign right after the handle's
+	// record is read, with no lock held. Nil in production.
+	afterForeignRead func(id string)
 	// beforeCommitWrite is a test-only hook. It runs in commit and in a Wait delivery after
 	// the in-memory change and before its files are written, with ioMu held (so it must not
 	// write files). Nil in production.
@@ -464,6 +467,15 @@ func (m *Manager) MarkRunning(id string) {
 // Complete reports the end of a handle. The first call per handle wins and returns true;
 // later ones return false. The result file is written before the signal is queued.
 func (m *Manager) Complete(id string, res Result) (bool, error) {
+	return m.complete(id, res, nil)
+}
+
+// complete is Complete. With foreignOf set the end is claimed only while the handle is still
+// the foreign handle of that server (m.foreign), checked under mu together with the claim: a
+// foreign check that judged the handle earlier acts on it only if no other end or reopen of
+// this server's has replaced what the check saw. A refusal claims nothing, writes nothing and
+// returns false, nil.
+func (m *Manager) complete(id string, res Result, foreignOf *ServerID) (bool, error) {
 	if !res.State.Terminal() {
 		return false, ErrInvalidResult
 	}
@@ -477,6 +489,12 @@ func (m *Manager) Complete(id string, res Result) (bool, error) {
 	if r.state.Terminal() || r.finishing {
 		m.mu.Unlock()
 		return false, nil
+	}
+	if foreignOf != nil {
+		if server, foreign := m.foreign[id]; !foreign || server != *foreignOf {
+			m.mu.Unlock()
+			return false, nil
+		}
 	}
 	r.finishing = true
 	m.completing++

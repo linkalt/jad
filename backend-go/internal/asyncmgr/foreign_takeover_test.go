@@ -34,6 +34,13 @@ func (p *peerSet) isAlive(id ServerID) bool {
 // as foreign handles of server 100.
 func foreignFixture(t *testing.T, ids ...string) (*fixture, *peerSet) {
 	t.Helper()
+	return foreignFixtureWith(t, nil, ids...)
+}
+
+// foreignFixtureWith is foreignFixture where adjust, when set, changes the fixture after the
+// handles are started and before server 200 opens the folder.
+func foreignFixtureWith(t *testing.T, adjust func(*fixture), ids ...string) (*fixture, *peerSet) {
+	t.Helper()
 	f := newFixture(t, nil)
 	for _, id := range ids {
 		f.start(t, "s1", id)
@@ -42,6 +49,9 @@ func foreignFixture(t *testing.T, ids ...string) (*fixture, *peerSet) {
 	peers := &peerSet{alive: map[int]bool{100: true, 200: true}}
 	f.opts.Server = ServerID{PID: 200, Start: 2}
 	f.opts.ServerAlive = peers.isAlive
+	if adjust != nil {
+		adjust(f)
+	}
 	f.open(t)
 	return f, peers
 }
@@ -245,6 +255,134 @@ func TestEndForeignDoesNotUnlinkAnUnreadableRecord(t *testing.T) {
 	}
 	if n := f.m.DeleteOwnersWithPrefix("s", "why"); n != 0 {
 		t.Fatalf("delete count = %d, want 0 (the handle is foreign)", n)
+	}
+	peers.set(100, false)
+	f.m.endDeadForeign()
+
+	if got := recordBytes(t, f, "h"); !bytes.Equal(got, newer) {
+		t.Fatalf("unreadable record after the dead-peer check = %q, want it untouched", got)
+	}
+	f.m.mu.Lock()
+	row := f.m.rows["h"]
+	f.m.mu.Unlock()
+	if row != nil {
+		t.Fatalf("row = %+v, want the handle forgotten", row)
+	}
+}
+
+// parkNextForeignRead stops the next foreign check right after it read a handle's record, so
+// the test can change the handle before that check acts on what it read. It returns a channel
+// closed once the check is parked and the function that lets it go on. Set before any check runs.
+func parkNextForeignRead(f *fixture) (parked <-chan struct{}, release func()) {
+	entered, released := make(chan struct{}), make(chan struct{})
+	var armed atomic.Bool
+	armed.Store(true)
+	f.m.afterForeignRead = func(string) {
+		if armed.CompareAndSwap(true, false) {
+			close(entered)
+			<-released
+		}
+	}
+	return entered, func() { close(released) }
+}
+
+// A foreign check that read a handle's record acts on that generation only. When another
+// check ended the handle meanwhile and the app reopened it (queued, this server's), the first
+// check must not write lost, or apply the terminal record it read, over the reopened handle
+// (AT-002 D29).
+func TestAStaleForeignCheckDoesNotEndAHandleThisServerReopened(t *testing.T) {
+	cases := []struct {
+		name string
+		// ended rewrites the record the way the server that stopped left it before the checks run.
+		ended func(t *testing.T, f *fixture)
+	}{
+		{"live record snapshot", func(*testing.T, *fixture) {}},
+		{"terminal record snapshot", func(t *testing.T, f *fixture) {
+			rec, err := f.m.readRecord("h")
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec.State, rec.Reason, rec.Unread = StateLost, ReasonShutdown, true
+			if err := f.m.writeRecord(rec); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, peers := foreignFixtureWith(t, func(f *fixture) { f.opts.Config.PeerCheckMs = 0 }, "h")
+			peers.set(100, false)
+			tc.ended(t, f)
+			parked, release := parkNextForeignRead(f)
+			done := make(chan struct{})
+			go func() {
+				f.m.checkForeign(true)
+				close(done)
+			}()
+			select {
+			case <-parked:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the first check never read the record")
+			}
+
+			// A second check ends the handle, and the app reopens it before the first goes on.
+			f.m.checkForeign(true)
+			f.m.mu.Lock()
+			ended := f.m.rows["h"].state.Terminal()
+			f.m.mu.Unlock()
+			if !ended {
+				t.Fatal("the second check did not end the handle")
+			}
+			if err := f.m.ReopenRecoveredQueued("h", "s1", "fake"); err != nil {
+				t.Fatal(err)
+			}
+			before := recordBytes(t, f, "h")
+			release()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the first check did not finish")
+			}
+
+			if after := recordBytes(t, f, "h"); !bytes.Equal(after, before) {
+				t.Fatalf("record of the reopened handle changed by the stale check:\nbefore %s\nafter  %s", before, after)
+			}
+			if e, err := f.m.Status("s1", "h"); err != nil || e.State != StateQueued {
+				t.Fatalf("reopened handle after the stale check = %+v, %v, want queued", e, err)
+			}
+			if s, ok := foreignServer(f, "h"); ok {
+				t.Fatalf("reopened handle is cached as foreign (%+v)", s)
+			}
+			if ok, err := f.m.Complete("h", Result{State: StateDone, OK: true, Summary: "answer"}); err != nil || !ok {
+				t.Fatalf("its driver's Complete = %v, %v, want accepted", ok, err)
+			}
+			if e, err := f.m.Status("s1", "h"); err != nil || e.State != StateDone || e.Summary != "answer" {
+				t.Fatalf("handle after its driver's end = %+v, %v", e, err)
+			}
+		})
+	}
+}
+
+// With no driver here for the handle's kind (a build that does not know it), a delete of the
+// owner still raises the end action of the foreign handle, and the unreadable record of the
+// stopped server is neither overwritten nor unlinked (AT-002 D23).
+func TestEndForeignDoesNotUnlinkAnUnreadableRecordWithoutADriver(t *testing.T) {
+	f, peers := foreignFixtureWith(t, func(f *fixture) { f.noDriver = true }, "h")
+	if d := f.m.Driver("fake"); d != nil {
+		t.Fatalf("driver of the handle's kind = %v, want none", d)
+	}
+	newer := []byte(`{"version":999,"id":"h","kind":"fake","owner":"s1","state":"running"}` + "\n")
+	if err := os.WriteFile(f.m.recordPath("h"), newer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.m.DeleteOwnersWithPrefix("s", "why"); n != 0 {
+		t.Fatalf("delete count = %d, want 0 (the handle is foreign)", n)
+	}
+	f.m.mu.Lock()
+	after := f.m.rows["h"].after
+	f.m.mu.Unlock()
+	if after != endRemove {
+		t.Fatalf("end action of the foreign handle = %v, want endRemove raised by the delete", after)
 	}
 	peers.set(100, false)
 	f.m.endDeadForeign()

@@ -234,10 +234,17 @@ func (m *Manager) peerCheck() {
 // and not unlinked either, a delete this server asked for (r.after) included, since a file
 // it cannot read may be another build's live record. A reset or delete this server asked
 // for meanwhile still applies to a record it read.
+// The check acts only on the handle it judged: what it read is applied (a lost end, a terminal
+// record, the drop of the row) only while the handle is still the foreign handle of server. A
+// handle that another check ended and the app reopened meanwhile is this server's again
+// (ReopenRecoveredQueued drops it from the cache) and is left as it is.
 // With alive the server still runs: only an end it recorded (a terminal or missing record)
 // is taken, and a live or unreadable record leaves the row as it is, still that server's.
 func (m *Manager) endForeign(id string, server ServerID, alive bool) {
 	rec, err := m.readRecord(id)
+	if m.afterForeignRead != nil {
+		m.afterForeignRead(id)
+	}
 	missing := errors.Is(err, fs.ErrNotExist)
 	unreadable := err != nil && !missing
 	if err == nil && !rec.State.Terminal() && m.retakenForeign(id, server, rec) {
@@ -247,7 +254,7 @@ func (m *Manager) endForeign(id string, server ServerID, alive bool) {
 		return
 	}
 	if err == nil && !rec.State.Terminal() {
-		_, _ = m.Complete(id, Result{State: StateLost, Reason: ReasonRestarted})
+		_, _ = m.complete(id, Result{State: StateLost, Reason: ReasonRestarted}, &server)
 		return
 	}
 	if unreadable {
@@ -257,7 +264,8 @@ func (m *Manager) endForeign(id string, server ServerID, alive bool) {
 	changed := false
 	m.ioMu.Lock()
 	m.mu.Lock()
-	if r := m.rows[id]; r != nil && !m.closed && !r.state.Terminal() && !r.finishing {
+	cached, foreign := m.foreign[id]
+	if r := m.rows[id]; r != nil && foreign && cached == server && !m.closed && !r.state.Terminal() && !r.finishing {
 		changed = true
 		if missing || unreadable || r.after == endRemove {
 			m.forgetLocked(r)

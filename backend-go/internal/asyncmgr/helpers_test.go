@@ -64,6 +64,9 @@ type fixture struct {
 	clock  *fakeClock
 	dir    string
 	opts   Options
+	// noDriver makes open leave the manager without a driver, as a build that does not know
+	// the handles' kind opens the folder.
+	noDriver bool
 }
 
 func newFixture(t *testing.T, mutate func(*Config)) *fixture {
@@ -96,6 +99,9 @@ func (f *fixture) open(t *testing.T) {
 	})
 	f.m = m
 	f.driver = driver
+	if f.noDriver {
+		return
+	}
 	if err := m.AddDriver(driver); err != nil {
 		t.Fatal(err)
 	}
