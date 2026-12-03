@@ -179,14 +179,9 @@ func (r *Resolver) redispatchQueued(ctx context.Context, store *profileMessageQu
 	case host != nil:
 		_, err = host.ResumeProfileMessage(ctx, record.HandleID, record.Owner, targetLabel(record.Reference, record.Target), settings, plan)
 		if errors.Is(err, native.ErrHandleNotResumed) {
-			if errors.Is(err, asyncmgr.ErrForeignHandle) || errors.Is(err, asyncmgr.ErrClosed) {
-				r.logger.Warn("queued profile message kept: its handle is not this server's to reopen", "record", record.ID, "handle", record.HandleID, "error", err)
-				report.QueuedKept++
-				return
-			}
-			if errors.Is(err, asyncmgr.ErrCapacity) {
-				// A refused reopen leaves the handle and its record as they are: the next start retries.
-				r.logger.Warn("queued profile message kept: the async handle cap is reached", "record", record.ID, "handle", record.HandleID, "error", err)
+			// A refused reopen leaves the handle and its record as they are: the next start retries.
+			if why, keep := reopenRefusalKeeps(err); keep {
+				r.logger.Warn("queued profile message kept: "+why, "record", record.ID, "handle", record.HandleID, "error", err)
 				report.QueuedKept++
 				return
 			}
@@ -209,6 +204,23 @@ func (r *Resolver) redispatchQueued(ctx context.Context, store *profileMessageQu
 		return
 	}
 	report.QueuedRedispatched++
+}
+
+// reopenRefusalKeeps says whether a refused reopen (native.ErrHandleNotResumed) is one that
+// changed nothing and may pass, so the record is kept for the next start, and why: a handle that
+// another running server owns or a closed manager (not this server's to reopen), the live-handle
+// caps, and a driver stop of the handle's earlier attempt still in flight (AT-002 AF-8-1). Any
+// other refusal is a handle that cannot be reopened, and the message is dropped.
+func reopenRefusalKeeps(err error) (why string, keep bool) {
+	switch {
+	case errors.Is(err, asyncmgr.ErrForeignHandle) || errors.Is(err, asyncmgr.ErrClosed):
+		return "its handle is not this server's to reopen", true
+	case errors.Is(err, asyncmgr.ErrCapacity):
+		return "the async handle cap is reached", true
+	case errors.Is(err, asyncmgr.ErrStopInFlight):
+		return "a stop of its handle is still in flight", true
+	}
+	return "", false
 }
 
 // queuedHandleHost is the async host to reopen the record's handle in and the caller's

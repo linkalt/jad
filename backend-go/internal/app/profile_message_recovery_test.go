@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -504,5 +505,31 @@ func TestHeadlessServiceLeavesTheQueuedMessages(t *testing.T) {
 	}
 	if files := recordFiles(t, store.dir); len(files) != 1 {
 		t.Fatalf("records = %v", files)
+	}
+}
+
+// A reopen refused for a reason that changed nothing keeps the queued record for the next start
+// (a foreign handle, a closed manager, the caps, a stop still in flight); any other refusal drops
+// it. The errors arrive wrapped as ResumeProfileMessage wraps them (AT-002 AF-8-1).
+func TestAReopenRefusalThatChangedNothingKeepsTheQueuedRecord(t *testing.T) {
+	wrap := func(err error) error { return fmt.Errorf("%w: %w", native.ErrHandleNotResumed, err) }
+	for _, tc := range []struct {
+		name string
+		err  error
+		keep bool
+	}{
+		{"foreign handle", wrap(asyncmgr.ErrForeignHandle), true},
+		{"closed manager", wrap(asyncmgr.ErrClosed), true},
+		{"capacity", wrap(&asyncmgr.CapacityError{Scope: "owner", Limit: 1, Live: 1}), true},
+		{"stop in flight", wrap(asyncmgr.ErrStopInFlight), true},
+		{"not reopenable", wrap(asyncmgr.ErrNotReopenable), false},
+		{"unknown handle", wrap(asyncmgr.ErrUnknownHandle), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			why, keep := reopenRefusalKeeps(tc.err)
+			if keep != tc.keep || (keep && why == "") {
+				t.Fatalf("reopenRefusalKeeps(%v) = %q, %v, want keep=%v with a reason", tc.err, why, keep, tc.keep)
+			}
+		})
 	}
 }

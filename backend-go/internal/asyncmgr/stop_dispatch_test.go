@@ -1,6 +1,7 @@
 package asyncmgr
 
 import (
+	"bytes"
 	"errors"
 	"testing"
 	"time"
@@ -284,5 +285,47 @@ func TestTheStopWaitEndsWhenTheStoppedHandleIsReopened(t *testing.T) {
 	f.m.awaitTerminal(background, ra)
 	if took := time.Since(began); took > 2*time.Second {
 		t.Fatalf("the wait for the reopened handle took %v, want it over at once", took)
+	}
+}
+
+// A handle whose earlier attempt has a driver stop call in flight is not reopened: the driver
+// answers by id, so the call could stop the new attempt. The refusal is temporary (ErrStopInFlight),
+// waits for nothing and changes nothing; once the call returned the reopen succeeds and the new
+// attempt is queued and was never asked to stop (AT-002 AF-8-1).
+func TestAReopenIsRefusedWhileAStopOfTheHandleIsInFlight(t *testing.T) {
+	f, d := idOnlyFixture(t)
+	f.registerQueued(t, "Alice", "x")
+	inCall, release := make(chan struct{}), make(chan struct{})
+	d.onStop = func(string) {
+		d.onStop = nil
+		close(inCall)
+		<-release
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		f.m.Stop(background, "Alice", "x", "model")
+	}()
+	<-inCall
+	// Attempt A ends (a server close) while the driver call is still running.
+	f.finish(t, "x", Result{State: StateLost, Reason: ReasonShutdown})
+	before := recordBytes(t, f, "x")
+	if err := f.m.ReopenRecoveredQueued("x", "Alice", "fake"); !errors.Is(err, ErrStopInFlight) {
+		t.Fatalf("ReopenRecoveredQueued with a stop in flight = %v, want ErrStopInFlight", err)
+	}
+	if after := recordBytes(t, f, "x"); !bytes.Equal(before, after) {
+		t.Fatalf("the refused reopen changed the record:\nbefore %s\nafter  %s", before, after)
+	}
+	if e, err := f.m.Status("Alice", "x"); err != nil || e.State != StateLost {
+		t.Fatalf("Status after the refusal = %+v, %v, want the handle still lost", e, err)
+	}
+	close(release)
+	<-stopped
+	if err := f.m.ReopenRecoveredQueued("x", "Alice", "fake"); err != nil {
+		t.Fatalf("ReopenRecoveredQueued after the stop returned = %v", err)
+	}
+	requireReopened(t, f, "Alice", "x")
+	if len(d.asked) != 1 {
+		t.Fatalf("driver was asked %v, want the one stop of attempt A", d.asked)
 	}
 }

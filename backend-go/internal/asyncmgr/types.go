@@ -67,6 +67,10 @@ var (
 	// ErrForeignHandle refuses a stop of a live handle that another running server owns:
 	// only that server's drivers know the run, so this one cannot stop it.
 	ErrForeignHandle = errors.New("handle runs in another backend server")
+	// ErrStopInFlight refuses to reopen a handle while a driver stop call for it is still
+	// running: the driver is asked by id, so the stop could reach the reopened attempt. It is
+	// temporary: the reopen can be retried once the call has returned, and nothing changed.
+	ErrStopInFlight = errors.New("a stop of the handle is still in flight")
 
 	// ErrCapacity matches every *CapacityError (errors.Is).
 	ErrCapacity = errors.New("async_capacity_reached")

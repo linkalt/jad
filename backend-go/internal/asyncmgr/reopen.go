@@ -19,9 +19,11 @@ var ErrNotReopenable = errors.New("handle did not end by a restart or the server
 // then reports its run and end as for a new handle (MarkRunning, Complete). Every other handle is
 // refused: an unknown one (ErrUnknownHandle), another owner's or kind's (ErrNotReopenable), a
 // live one (ErrForeignHandle when another running server owns it, else ErrNotReopenable), and
-// one that ended any other way (ErrNotReopenable). One that would exceed the live-handle caps is
-// refused as Register is (a *CapacityError, errors.Is ErrCapacity), and stays as it was. A
-// closed manager reopens none (ErrClosed).
+// one that ended any other way (ErrNotReopenable). One whose id has a driver stop call still in
+// flight (the call was dispatched for the attempt that ended, and the driver answers by id) is
+// refused with ErrStopInFlight, temporarily and without waiting or changing anything. One that
+// would exceed the live-handle caps is refused as Register is (a *CapacityError, errors.Is
+// ErrCapacity), and stays as it was. A closed manager reopens none (ErrClosed).
 // Recover itself still ends every such handle as lost at Open; only this call reopens one.
 //
 // The index is written before a reopen returns: a start that found index.json still listing
@@ -140,6 +142,10 @@ func (m *Manager) reopenableLocked(id, owner string, kind Kind) (*row, error) {
 		return nil, ErrNotReopenable
 	case r.finishing || (r.state != StateLost && r.state != StateStopped):
 		return nil, ErrNotReopenable
+	case m.pins[id] > 0:
+		// A driver stop for the attempt that ended is still running and acts by id: it could
+		// stop the reopened attempt (AT-002 AF-8-1). Never waited on: the caller retries.
+		return nil, ErrStopInFlight
 	}
 	return r, nil
 }
