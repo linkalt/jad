@@ -1,10 +1,14 @@
 package asyncmgr
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
+	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // peerSet is the set of server processes the test calls running (Options.ServerAlive).
@@ -163,5 +167,95 @@ func TestCancelEachLeavesForeignHandlesAloneButRaisesTheirEnd(t *testing.T) {
 			f.m.endDeadForeign()
 			tc.check(t, f)
 		})
+	}
+}
+
+func recordBytes(t *testing.T, f *fixture, id string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(f.m.recordPath(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// A peer check that is already inside ServerAlive when Close starts judges its server dead after
+// closed is set. The handle another live server took over meanwhile is still that server's: the
+// check must not write lost over its record, and Close waits for the check before the files shut,
+// so a stale write would land.
+func TestCloseDuringAPeerCheckLeavesATakenOverRecordAlone(t *testing.T) {
+	f := newFixture(t, nil)
+	f.start(t, "s1", "h")
+	f.abandon()
+	peers := &peerSet{alive: map[int]bool{100: true, 200: true, 300: true}}
+	var gate atomic.Bool
+	entered, release := make(chan struct{}), make(chan struct{})
+	f.opts.Server = ServerID{PID: 200, Start: 2}
+	f.opts.Config.PeerCheckMs = 0 // no check is scheduled at Open; the test arms one
+	f.opts.ServerAlive = func(id ServerID) bool {
+		if id.PID == 100 && gate.CompareAndSwap(true, false) {
+			close(entered)
+			<-release
+		}
+		return peers.isAlive(id)
+	}
+	f.open(t)
+	takeOver(t, f, "h")
+	before := recordBytes(t, f, "h")
+
+	peers.set(100, false)
+	gate.Store(true)
+	f.m.mu.Lock()
+	f.m.cfg.PeerCheckMs = 1
+	f.m.armPeerCheckLocked()
+	f.m.mu.Unlock()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the peer check never asked about the old server")
+	}
+	closing := make(chan struct{})
+	go func() {
+		f.m.Close()
+		close(closing)
+	}()
+	poll(t, "Close to set closed", func() bool {
+		f.m.mu.Lock()
+		defer f.m.mu.Unlock()
+		return f.m.closed
+	})
+	close(release)
+	select {
+	case <-closing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return once the peer check was released")
+	}
+	if after := recordBytes(t, f, "h"); !bytes.Equal(after, before) {
+		t.Fatalf("record of the handle the new owner runs changed across Close:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+// A record this server cannot read (a newer build's version) is never unlinked, even when a delete
+// of its owner asked for the handle to go: the row is forgotten in memory, the file stays as it is.
+func TestEndForeignDoesNotUnlinkAnUnreadableRecord(t *testing.T) {
+	f, peers := foreignFixture(t, "h")
+	newer := []byte(`{"version":999,"id":"h","kind":"fake","owner":"s1","state":"running"}` + "\n")
+	if err := os.WriteFile(f.m.recordPath("h"), newer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.m.DeleteOwnersWithPrefix("s", "why"); n != 0 {
+		t.Fatalf("delete count = %d, want 0 (the handle is foreign)", n)
+	}
+	peers.set(100, false)
+	f.m.endDeadForeign()
+
+	if got := recordBytes(t, f, "h"); !bytes.Equal(got, newer) {
+		t.Fatalf("unreadable record after the dead-peer check = %q, want it untouched", got)
+	}
+	f.m.mu.Lock()
+	row := f.m.rows["h"]
+	f.m.mu.Unlock()
+	if row != nil {
+		t.Fatalf("row = %+v, want the handle forgotten", row)
 	}
 }

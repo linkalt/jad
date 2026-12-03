@@ -552,7 +552,8 @@ func TestAForeignHandlesRecordedEndKeepsAResetOrDelete(t *testing.T) {
 
 // A record this server cannot read once its server stopped (a newer build may have rewritten
 // it) drops the row, as recover does, and is left as it is: it is not overwritten with lost
-// from the row Open read. A delete this server asked for meanwhile still removes it.
+// from the row Open read. A delete this server asked for meanwhile does not remove it
+// either: a file it cannot read may be another build's live record (AT-002 D23).
 func TestAForeignHandlesUnreadableRecordIsDroppedNotOverwritten(t *testing.T) {
 	f := newFixture(t, nil)
 	f.start(t, "s1", "newer")
@@ -581,8 +582,8 @@ func TestAForeignHandlesUnreadableRecordIsDroppedNotOverwritten(t *testing.T) {
 	if _, err := f.m.Status("s2", "deleted"); !errors.Is(err, ErrUnknownHandle) {
 		t.Fatalf("deleted unreadable handle: %v, want unknown", err)
 	}
-	if _, err := os.Stat(f.m.recordPath("deleted")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("deleted unreadable record: %v, want removed", err)
+	if got, err := os.ReadFile(f.m.recordPath("deleted")); err != nil || string(got) != string(body) {
+		t.Fatalf("deleted unreadable record = %q, %v; want it left as it was", got, err)
 	}
 	if got := f.m.Counts("s1"); got.Active != 0 {
 		t.Fatalf("live count after its server stopped = %+v", got)

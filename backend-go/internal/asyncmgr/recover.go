@@ -113,7 +113,10 @@ func (m *Manager) recover() error {
 // A call made by an API caller is not counted in peerChecks, so it can pass checkForeign's
 // closed check just before Close and end a handle after Close's drain; the writes of that
 // end are then skipped (ioClosed) and the next start ends the handle as lost again, to the
-// same result.
+// same result. A background check is counted, so Close waits for it before the files shut:
+// whatever it writes goes in, which is why endForeign takes a handle that another live
+// server took over as that server's even when Close has begun (retakenForeign), and never
+// ends it as lost over that server's record.
 func (m *Manager) endDeadForeign() {
 	m.checkForeign(false)
 }
@@ -160,6 +163,11 @@ func (m *Manager) checkForeign(readLive bool) {
 // are moved to the record's server, and the handle is left for the next check to judge on
 // that server; ending it here would write lost over the new owner's record. A record that
 // names no server keeps the caller's judgement.
+//
+// The verdict comes from the record alone: true whenever the record is another server's,
+// whether or not the cache may still be moved. The move is skipped when the manager closed,
+// the row is gone, ended or being completed, but the caller must still leave the handle
+// alone, or a Close racing the check would end it as lost over the new owner's record.
 func (m *Manager) retakenForeign(id string, server ServerID, rec Record) bool {
 	if rec.Server == nil || *rec.Server == server {
 		return false
@@ -167,11 +175,10 @@ func (m *Manager) retakenForeign(id string, server ServerID, rec Record) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.rows[id]
-	if _, foreign := m.foreign[id]; !foreign || r == nil || m.closed || r.state.Terminal() || r.finishing {
-		return false
+	if _, foreign := m.foreign[id]; foreign && r != nil && !m.closed && !r.state.Terminal() && !r.finishing {
+		m.foreign[id] = *rec.Server
+		r.rec = &rec
 	}
-	m.foreign[id] = *rec.Server
-	r.rec = &rec
 	return true
 }
 
@@ -223,8 +230,10 @@ func (m *Manager) peerCheck() {
 // shutdown, a delete), while this server's row still holds what Open read. Only a record
 // still live is ended as lost, as the next start would; a terminal record is taken as it
 // is, and a missing one drops the row. An unreadable one (a newer build's version, say) also
-// drops the row, as recover does, and is left as it is rather than overwritten from the
-// stale row. A reset or delete this server asked for meanwhile (r.after) still applies.
+// drops the row, as recover does, and is left as it is: not overwritten from the stale row
+// and not unlinked either, a delete this server asked for (r.after) included, since a file
+// it cannot read may be another build's live record. A reset or delete this server asked
+// for meanwhile still applies to a record it read.
 // With alive the server still runs: only an end it recorded (a terminal or missing record)
 // is taken, and a live or unreadable record leaves the row as it is, still that server's.
 func (m *Manager) endForeign(id string, server ServerID, alive bool) {
@@ -252,7 +261,7 @@ func (m *Manager) endForeign(id string, server ServerID, alive bool) {
 		changed = true
 		if missing || unreadable || r.after == endRemove {
 			m.forgetLocked(r)
-			if !missing && r.after == endRemove {
+			if err == nil && r.after == endRemove {
 				w.removes = append(w.removes, removal{id: id, ref: rec.Ref})
 			}
 		} else {
