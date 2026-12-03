@@ -153,8 +153,9 @@ func (r *Resolver) recoverQueuedRecord(ctx context.Context, store *profileMessag
 // or starts as a new message does, and, when an async handle carried it, under that same handle,
 // reopened (native.AsyncHost.ResumeProfileMessage). An expired message, a record that cannot be
 // rebuilt (its sandbox confinement lost, say) and a start that fails delete the record and send
-// nothing; a handle another running server owns, whose folder does not open, or that the
-// live-handle caps refuse, keeps it. A handle the caller's settings no longer say how to open is
+// nothing; a handle another running server owns, a closed manager, a folder that does not open,
+// the live-handle caps, and a stop of the handle's earlier attempt still in flight keep it
+// (reopenRefusalKeeps). A handle the caller's settings no longer say how to open is
 // left as the restart ended it, and the message is sent without it.
 func (r *Resolver) redispatchQueued(ctx context.Context, store *profileMessageQueueStore, record persistedQueuedProfileMessage, caller *sessionfs.SessionConfig, scan *queuedRecoveryScan, report *StorageRecoveryReport) {
 	timeout, queueWait, ok := queuedRemaining(record, time.Now())
