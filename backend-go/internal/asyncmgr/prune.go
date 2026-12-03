@@ -1,7 +1,9 @@
 package asyncmgr
 
 import (
+	"errors"
 	"math"
+	"os"
 	"sort"
 	"time"
 )
@@ -29,9 +31,14 @@ type pruneWork struct {
 }
 
 // removal is a record file to remove and the result file (Ref) its record names, which is
-// retired once the record is gone.
+// retired once the record is gone. An eviction (guarded) also carries the terminal generation
+// its row stands for, state and end time: the record is removed only while the file still
+// holds that generation.
 type removal struct {
 	id, ref string
+	guarded bool
+	state   State
+	ended   time.Time
 }
 
 func (w *pruneWork) merge(o pruneWork) {
@@ -42,6 +49,14 @@ func (w *pruneWork) merge(o pruneWork) {
 // remove schedules the removal of r's record and the retirement of its result file.
 func (w *pruneWork) remove(r *row) {
 	w.removes = append(w.removes, removal{id: r.id, ref: r.ref})
+}
+
+// evict schedules the removal of the record of r, a finished row the retention rules drop, and
+// the retirement of its result file, for the generation r holds. A row of this server may be
+// stale: another server sharing the folder can have reopened or ended the handle again since
+// (applyWorkIOLocked).
+func (w *pruneWork) evict(r *row) {
+	w.removes = append(w.removes, removal{id: r.id, ref: r.ref, guarded: true, state: r.state, ended: r.changed})
 }
 
 func (w pruneWork) empty() bool { return len(w.flips) == 0 && len(w.removes) == 0 }
@@ -62,7 +77,9 @@ func (m *Manager) applyWork(w pruneWork, index bool) {
 // caller rewrites the index once it has released ioMu, and then retires the result files it
 // returns: those of the records it removed, none for a record that could not be removed and
 // none once Close shut file writes (the records stay). A record that goes in this pass is not
-// rewritten first; if its removal fails, it gets the read mark it would have had.
+// rewritten first; if its removal fails, it gets the read mark it would have had. An evicted
+// row whose record another server has since changed (changedOnDiskIOLocked) keeps its file and
+// its result, and gets no mark.
 func (m *Manager) applyWorkIOLocked(w pruneWork) []string {
 	var going map[string]struct{}
 	if len(w.flips) > 0 && len(w.removes) > 0 {
@@ -84,6 +101,11 @@ func (m *Manager) applyWorkIOLocked(w pruneWork) []string {
 	}
 	var retired []string
 	for _, rm := range w.removes {
+		if rm.guarded && m.changedOnDiskIOLocked(rm) {
+			// Not this row's record any more: its file and result stay, and no read mark is
+			// written to it either.
+			continue
+		}
 		if m.removeRecordIOLocked(rm.id) {
 			if rm.ref != "" {
 				retired = append(retired, rm.ref)
@@ -96,6 +118,34 @@ func (m *Manager) applyWorkIOLocked(w pruneWork) []string {
 		return nil
 	}
 	return retired
+}
+
+// changedOnDiskIOLocked reports whether the record of an evicted row is no longer that row's: it
+// is live, ended again, or cannot be read (a newer build's version, a torn file), because
+// another server sharing the folder reopened or ended the handle after this server's row was
+// made. A record that is gone is not (its removal counts as done), and neither is one that
+// still holds the terminal state and end time the row stands for. For a caller that holds ioMu;
+// a shut folder is left to removeRecordIOLocked. The read and the removal are not atomic across
+// processes (no compare-and-swap on a file), the same limit as the other foreign checks.
+func (m *Manager) changedOnDiskIOLocked(rm removal) bool {
+	if m.ioClosed {
+		return false
+	}
+	rec, err := m.readRecord(rm.id)
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	if err == nil && rec.State == rm.state {
+		ended := rec.EndedAt
+		if ended.IsZero() {
+			ended = rec.StartedAt // the end time a row takes from a record that has none (adopt)
+		}
+		if ended.Equal(rm.ended) {
+			return false
+		}
+	}
+	m.opts.Logger.Info("async record kept; it no longer holds the handle's end", "handle", rm.id, "read_error", err)
+	return true
 }
 
 // markReadIOLocked writes the read mark of f to its record, for a caller that holds ioMu.
@@ -267,7 +317,7 @@ func (m *Manager) pruneLocked(now time.Time, keep ...string) pruneWork {
 		} else if !retention || !r.changed.Before(cutoff) {
 			break
 		}
-		w.remove(r)
+		w.evict(r)
 		m.forgetLocked(r)
 	}
 	return w
