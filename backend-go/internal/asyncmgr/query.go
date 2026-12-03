@@ -167,7 +167,10 @@ func (m *Manager) Status(owner, id string) (Entry, error) {
 // still the one the id names, because the driver answers for whichever handle holds the id now.
 // want, when set, is the handle the caller already authorised (Stop, StopMany): any other row
 // under the id, even of the same owner, and the same row reopened as a new attempt (D46), is a
-// handle that is gone.
+// handle that is gone. With want set, a lookup that shows the handle gone while it ran (the row
+// no longer holds the id, or is another attempt) answers ErrUnknownHandle as well, not the old
+// handle's view (D47); an unreadable record of a handle still current keeps the in-memory view.
+// Without want (Status) the in-memory view is the documented snapshot answer.
 func (m *Manager) statusRow(owner, id string, want *rowAttempt) (Entry, rowAttempt, error) {
 	m.endDeadForeign()
 	m.mu.Lock()
@@ -187,6 +190,19 @@ func (m *Manager) statusRow(owner, id string, want *rowAttempt) (Entry, rowAttem
 	fallback := Entry{ID: id, Kind: r.kind, State: r.state, OK: r.ok, Label: r.label, Tags: slices.Clone(r.tags), T: formatTime(r.changed)}
 	m.mu.Unlock()
 
+	// snapshot is the row's own in-memory view, the answer when what was read after mu was
+	// released is not usable. For a requested handle that is no longer current it is an error.
+	snapshot := func() (Entry, rowAttempt, error) {
+		if want != nil {
+			m.mu.Lock()
+			same := m.sameAttemptLocked(held)
+			m.mu.Unlock()
+			if !same {
+				return Entry{}, rowAttempt{}, fmt.Errorf("%w: %q", ErrUnknownHandle, id)
+			}
+		}
+		return fitEntry(fallback, int(m.cfg.ResponseMaxBytes)-envelopeBytes), held, nil
+	}
 	if !have {
 		if m.beforeStatusRead != nil {
 			m.beforeStatusRead(id)
@@ -194,12 +210,12 @@ func (m *Manager) statusRow(owner, id string, want *rowAttempt) (Entry, rowAttem
 		var err error
 		if rec, err = m.readRecord(id); err != nil {
 			m.opts.Logger.Warn("async record unreadable", "handle", id, "error", err)
-			return fitEntry(fallback, int(m.cfg.ResponseMaxBytes)-envelopeBytes), held, nil
+			return snapshot()
 		}
 		if rec.Owner != owner || rec.Kind != kind || !rec.StartedAt.Equal(started) {
 			// The file is another generation of the id (the row was forgotten and the id
 			// registered again): not this handle's record.
-			return fitEntry(fallback, int(m.cfg.ResponseMaxBytes)-envelopeBytes), held, nil
+			return snapshot()
 		}
 	}
 	limit := int(m.cfg.StatusSummaryBytes)
@@ -221,6 +237,9 @@ func (m *Manager) statusRow(owner, id string, want *rowAttempt) (Entry, rowAttem
 		same := m.sameAttemptLocked(held)
 		m.mu.Unlock()
 		if !same {
+			if want != nil {
+				return Entry{}, rowAttempt{}, fmt.Errorf("%w: %q", ErrUnknownHandle, id)
+			}
 			return fitEntry(fallback, int(m.cfg.ResponseMaxBytes)-envelopeBytes), held, nil
 		}
 	}
@@ -256,8 +275,9 @@ func (m *Manager) Stop(ctx context.Context, owner, id, reason string) (Entry, er
 	m.mu.Unlock()
 
 	if live && driver != nil {
-		stopHandle(driver, id, key, reason)
-		m.awaitTerminal(ctx, id)
+		if m.dispatchStop(stopTarget{ra: ra, driver: driver, key: key}, reason) {
+			m.awaitTerminal(ctx, ra)
+		}
 	}
 	entry, held, err := m.statusRow(owner, id, &ra)
 	if err != nil {
@@ -275,6 +295,8 @@ type StopResult struct {
 	ID    string
 	Entry Entry
 	Err   error
+	// ra is the handle the id named when StopMany authorised it (AT-002 D43, D45).
+	ra rowAttempt
 }
 
 // StopMany stops several handles of owner like Stop does for one, with the same per-handle
@@ -289,14 +311,7 @@ func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reas
 	}
 	m.endDeadForeign()
 	results := make([]StopResult, len(ids))
-	type target struct {
-		id, key string
-		driver  Driver
-	}
-	var signal []target
-	// authorised is the row each valid id named when it was checked; the entries and the consume
-	// below are of those rows only (AT-002 D43).
-	authorised := make([]rowAttempt, len(ids))
+	var signal []stopTarget
 	seen := make(map[string]bool, len(ids))
 	m.mu.Lock()
 	for i, id := range ids {
@@ -311,22 +326,27 @@ func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reas
 			results[i].Err = fmt.Errorf("%w: %q (pid %d)", ErrForeignHandle, id, server.PID)
 			continue
 		}
-		authorised[i] = rowAttempt{r, r.attempt}
+		// results[i].ra is the row each valid id named when it was checked; the entries, the
+		// stops and the consume below are of those rows only (AT-002 D43, D45).
+		results[i].ra = rowAttempt{r, r.attempt}
 		driver := m.drivers[r.kind]
 		if live && driver != nil && !seen[id] {
 			seen[id] = true
-			signal = append(signal, target{id: id, key: r.key, driver: driver})
+			signal = append(signal, stopTarget{ra: results[i].ra, driver: driver, key: r.key})
 		}
 	}
 	m.mu.Unlock()
 
 	if len(signal) > 0 {
-		waitFor := make([]string, len(signal))
-		for i, t := range signal {
-			stopHandle(t.driver, t.id, t.key, reason)
-			waitFor[i] = t.id
+		// signal is reused as the wait list: a target that was not asked (its handle is gone) is
+		// dropped, the rest keep their authorised row and attempt (AT-002 D45).
+		asked := signal[:0]
+		for _, t := range signal {
+			if m.dispatchStop(t, reason) {
+				asked = append(asked, t)
+			}
 		}
-		m.awaitAllTerminal(ctx, waitFor)
+		m.awaitAllTerminal(ctx, asked)
 	}
 	// Every entry is taken before any consume, and every requested signal is consumed in one
 	// commit whose prune keeps the requested rows, so the consume of one id cannot remove
@@ -337,7 +357,7 @@ func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reas
 		if results[i].Err != nil {
 			continue
 		}
-		entry, held, err := m.statusRow(owner, results[i].ID, &authorised[i])
+		entry, held, err := m.statusRow(owner, results[i].ID, &results[i].ra)
 		if err != nil {
 			results[i].Err = err
 			continue
@@ -352,16 +372,20 @@ func (m *Manager) StopMany(ctx context.Context, owner string, ids []string, reas
 		// Protects the consumed terminal ids only; a live or refused id has nothing to protect.
 		m.consume(true, consume...)
 	}
+	for i := range results {
+		results[i].ra = rowAttempt{} // the caller's results do not keep the rows alive
+	}
 	return results
 }
 
-func (m *Manager) awaitTerminal(ctx context.Context, id string) {
-	m.awaitAllTerminal(ctx, []string{id})
+func (m *Manager) awaitTerminal(ctx context.Context, ra rowAttempt) {
+	m.awaitAllTerminal(ctx, []stopTarget{{ra: ra}})
 }
 
-// awaitAllTerminal blocks until every row of ids is terminal or removed, StopWait has passed
-// (no wait when <=0) since the call, or ctx is done.
-func (m *Manager) awaitAllTerminal(ctx context.Context, ids []string) {
+// awaitAllTerminal blocks until every handle of targets is terminal or gone (removed, or no longer
+// the row and attempt the stop was authorised for: a handle that took its id is not waited for),
+// StopWait has passed (no wait when <=0) since the call, or ctx is done.
+func (m *Manager) awaitAllTerminal(ctx context.Context, targets []stopTarget) {
 	if m.opts.StopWait <= 0 {
 		return
 	}
@@ -370,8 +394,8 @@ func (m *Manager) awaitAllTerminal(ctx context.Context, ids []string) {
 	for {
 		m.mu.Lock()
 		done := true
-		for _, id := range ids {
-			if r := m.rows[id]; r != nil && !r.state.Terminal() {
+		for _, t := range targets {
+			if m.sameAttemptLocked(t.ra) && !t.ra.r.state.Terminal() {
 				done = false
 				break
 			}
@@ -422,21 +446,24 @@ func (m *Manager) consumeIf(keep bool, choose func(*Manager) []rowAttempt) {
 	}
 	m.commit(false, func() pruneWork {
 		var work pruneWork
-		var protect []string
-		for _, ra := range choose(m) {
-			if !m.sameAttemptLocked(ra) {
-				continue
-			}
-			r := ra.r
-			if keep {
-				protect = append(protect, r.id)
-			}
-			if r.unread {
+		rows := choose(m)
+		for _, ra := range rows {
+			if r := ra.r; m.sameAttemptLocked(ra) && r.unread {
 				work.flips = append(work.flips, m.markReadLocked(r, false))
 			}
 		}
 		if len(work.flips) == 0 {
+			// Nothing was flipped: no prune, so nothing to protect and nothing to allocate.
 			return work
+		}
+		var protect []string
+		if keep {
+			protect = make([]string, 0, len(rows))
+			for _, ra := range rows {
+				if m.sameAttemptLocked(ra) {
+					protect = append(protect, ra.r.id)
+				}
+			}
 		}
 		work.merge(m.pruneLocked(m.opts.Now(), protect...))
 		return work

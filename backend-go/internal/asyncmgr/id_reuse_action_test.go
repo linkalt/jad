@@ -169,9 +169,17 @@ func TestConsumeOfAForgottenHandleLeavesTheReusedIDAlone(t *testing.T) {
 type stopHookDriver struct {
 	fakeDriver
 	onStop func(id string)
+	detail func(id string) string
 }
 
 func (d *stopHookDriver) Stop(id, _ string) { d.onStop(id) }
+
+func (d *stopHookDriver) Detail(id string, _ int) string {
+	if d.detail == nil {
+		return ""
+	}
+	return d.detail(id)
+}
 
 // A Stop whose handle ended and was replaced by a new handle of the same owner under the same id
 // reports its handle as gone: it neither returns nor consumes the new handle.
@@ -182,11 +190,15 @@ func TestStopOfAHandleReplacedUnderTheSameIDByTheSameOwnerReportsItGone(t *testi
 	f.m.drivers["fake"] = d
 	f.m.mu.Unlock()
 	f.start(t, "Alice", "x")
-	d.onStop = func(id string) {
-		f.finish(t, id, Result{Summary: "first"})
+	d.onStop = func(id string) { f.finish(t, id, Result{Summary: "first"}) }
+	// The id cannot be taken inside the stop call (it is pinned, D45): the same owner replaces the
+	// handle while the status lookup that follows runs.
+	d.detail = func(id string) string {
+		d.detail = nil
 		f.m.DeleteOwnersWithPrefix("Alice", "test")
 		f.start(t, "Alice", id)
 		f.finish(t, id, Result{Summary: "second"})
+		return "live text"
 	}
 	if e, err := f.m.Stop(background, "Alice", "x", "model"); !errors.Is(err, ErrUnknownHandle) {
 		t.Fatalf("Stop = %+v, %v, want ErrUnknownHandle for the replaced handle", e, err)
@@ -205,11 +217,15 @@ func TestStopManyOfAHandleReplacedUnderTheSameIDByTheSameOwnerReportsItGone(t *t
 	f.m.drivers["fake"] = d
 	f.m.mu.Unlock()
 	f.start(t, "Alice", "x")
-	d.onStop = func(id string) {
-		f.finish(t, id, Result{Summary: "first"})
+	d.onStop = func(id string) { f.finish(t, id, Result{Summary: "first"}) }
+	// The id cannot be taken inside the stop call (it is pinned, D45): the same owner replaces the
+	// handle while the status lookup that follows runs.
+	d.detail = func(id string) string {
+		d.detail = nil
 		f.m.DeleteOwnersWithPrefix("Alice", "test")
 		f.start(t, "Alice", id)
 		f.finish(t, id, Result{Summary: "second"})
+		return "live text"
 	}
 	res := f.m.StopMany(background, "Alice", []string{"x"}, "model")
 	if len(res) != 1 || !errors.Is(res[0].Err, ErrUnknownHandle) {

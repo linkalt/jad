@@ -183,6 +183,10 @@ type Manager struct {
 	// does not reuse it before one has (forgetLocked adds; a successful index write removes the
 	// ids that were forgotten before its rows were read, see indexBody).
 	unindexed map[string]struct{}
+	// pins (guarded by mu) counts the driver stop calls in flight per handle id (dispatchStop): the
+	// driver is asked by id, so while one runs the id cannot name another handle, and Register
+	// refuses it (AT-002 D45).
+	pins map[string]int
 	// peerTimer (guarded by mu) is the pending check of those servers (peer_check_ms), nil
 	// when none is scheduled; peerChecks counts the scheduled and running checks, which
 	// Close waits for before it writes the final index.
@@ -217,7 +221,7 @@ func Open(opts Options) (*Manager, error) {
 	m := &Manager{
 		opts: opts, cfg: opts.Config, dir: opts.Dir,
 		rows: map[string]*row{}, owners: map[string]*ownerStats{},
-		drivers: map[Kind]Driver{}, changed: make(chan struct{}), foreign: map[string]ServerID{}, unindexed: map[string]struct{}{},
+		drivers: map[Kind]Driver{}, changed: make(chan struct{}), foreign: map[string]ServerID{}, unindexed: map[string]struct{}{}, pins: map[string]int{},
 		closeDone: make(chan struct{}),
 	}
 	if err := m.recover(); err != nil {
@@ -445,7 +449,9 @@ func (m *Manager) Register(reg Registration) error {
 		return refuse(ErrClosed)
 	case m.drivers[reg.Kind] == nil:
 		return refuse(fmt.Errorf("%w %q", ErrNoDriver, reg.Kind))
-	case m.rows[reg.ID] != nil:
+	case m.rows[reg.ID] != nil, m.pins[reg.ID] > 0:
+		// A pinned id has a driver stop in flight for the handle that held it (dispatchStop): a
+		// handle registered now would receive that stop (AT-002 D45).
 		return refuse(fmt.Errorf("%w: %q", ErrDuplicate, reg.ID))
 	}
 	if err := m.capacityLocked(reg.Owner); err != nil {
@@ -785,11 +791,7 @@ func (m *Manager) cancel(match func(*row) bool, reason string, after endAction) 
 
 // cancelEach is cancel with the end action of each matched row chosen by afterOf.
 func (m *Manager) cancelEach(match func(*row) bool, reason string, afterOf func(*row) endAction) int {
-	type target struct {
-		driver  Driver
-		id, key string
-	}
-	var targets []target
+	var targets []stopTarget
 	m.mu.Lock()
 	for _, r := range m.rows {
 		if r.state.Terminal() || !match(r) {
@@ -811,15 +813,53 @@ func (m *Manager) cancelEach(match func(*row) bool, reason string, afterOf func(
 			r.after = after
 		}
 		if !r.finishing && !foreign {
-			targets = append(targets, target{d, r.id, r.key})
+			targets = append(targets, stopTarget{ra: rowAttempt{r, r.attempt}, driver: d, key: r.key})
 		}
 	}
 	m.mu.Unlock()
-	sort.Slice(targets, func(i, j int) bool { return targets[i].id < targets[j].id })
+	sort.Slice(targets, func(i, j int) bool { return targets[i].ra.r.id < targets[j].ra.r.id })
+	asked := 0
 	for _, t := range targets {
-		stopHandle(t.driver, t.id, t.key, reason)
+		// A handle that ended, was forgotten and had its id taken meanwhile is not asked: the
+		// driver answers by id (AT-002 D45).
+		if m.dispatchStop(t, reason) {
+			asked++
+		}
 	}
-	return len(targets)
+	return asked
+}
+
+// stopTarget is a live handle a stop was authorised for under mu, and the driver to ask.
+type stopTarget struct {
+	ra     rowAttempt
+	driver Driver
+	key    string
+}
+
+// dispatchStop asks t's driver to stop the handle, after the lock that authorised t was released,
+// only while t is still the handle the id names and is not ended; it reports whether it asked.
+// The driver is asked by id (a KeyedStopper also by key), so the id must name t while the call
+// runs: the id is pinned under the same hold of mu as the check, Register refuses it until the
+// call returns, and no manager lock is held across the call, so a driver that ends the handle
+// from inside it (Complete) does not wait on its own pin (AT-002 D45).
+func (m *Manager) dispatchStop(t stopTarget, reason string) bool {
+	id := t.ra.r.id
+	m.mu.Lock()
+	if !m.sameAttemptLocked(t.ra) || t.ra.r.state.Terminal() {
+		m.mu.Unlock()
+		return false
+	}
+	m.pins[id]++
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		if m.pins[id]--; m.pins[id] <= 0 {
+			delete(m.pins, id)
+		}
+		m.mu.Unlock()
+	}()
+	stopHandle(t.driver, id, t.key, reason)
+	return true
 }
 
 // DropUnread marks every unread signal of owner as read (a user reset: the history that
