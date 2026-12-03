@@ -4,7 +4,11 @@
 // subagent, ...) register handles and report completions. See design_async_manager.md.
 package asyncmgr
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+	"time"
+)
 
 // MaxSSEIDs is the largest sse_max_ids: the event is a hint, not a listing.
 const MaxSSEIDs = 100
@@ -78,6 +82,10 @@ type WaitingConversationConfig struct {
 // MaxIndexFlushMs is the largest index_flush_ms.
 const MaxIndexFlushMs = 60_000
 
+// MaxDurationMs is the largest value of a millisecond field that becomes a time.Duration
+// (the waits, stop_wait_ms, peer_check_ms): one more and the conversion would overflow.
+const MaxDurationMs = math.MaxInt64 / int64(time.Millisecond)
+
 // EntryOverheadBytes is the room one entry needs beside its summary: the fixed fields, a
 // label, a reference and the JSON syntax. ResponseMaxBytes must hold one full entry.
 const EntryOverheadBytes = 1024
@@ -120,6 +128,18 @@ func (c Config) Validate() error {
 	if c.MinWaitMs < 0 {
 		return fmt.Errorf("min_wait_ms must not be negative")
 	}
+	// Each of these becomes a time.Duration; max_wait_ms bounds default_wait_ms (checked below).
+	for _, field := range []struct {
+		name  string
+		value int64
+	}{
+		{"max_wait_ms", c.MaxWaitMs}, {"min_wait_ms", c.MinWaitMs}, {"stop_wait_ms", c.StopWaitMs},
+		{"peer_check_ms", c.PeerCheckMs}, {"waiting_conversation.min_wait_ms", c.WaitingConversation.MinWaitMs},
+	} {
+		if field.value > MaxDurationMs {
+			return fmt.Errorf("%s must be at most %d", field.name, MaxDurationMs)
+		}
+	}
 	if c.RetentionDays < 0 || c.UnreadTTLDays < 0 || c.StopWaitMs < 0 || c.PeerCheckMs < 0 {
 		return fmt.Errorf("retention_days, unread_ttl_days, stop_wait_ms and peer_check_ms must not be negative")
 	}
@@ -141,7 +161,8 @@ func (c Config) Validate() error {
 	if c.StatusSummaryBytes < c.SummaryMaxBytes {
 		return fmt.Errorf("status_summary_max_bytes must be greater than or equal to summary_max_bytes")
 	}
-	if c.ResponseMaxBytes < c.SummaryMaxBytes+EntryOverheadBytes {
+	// ResponseMaxBytes is at least 1 here, so the subtraction cannot wrap, as the sum could.
+	if c.ResponseMaxBytes-EntryOverheadBytes < c.SummaryMaxBytes {
 		return fmt.Errorf("response_max_bytes must be at least summary_max_bytes + %d so one full entry fits", EntryOverheadBytes)
 	}
 	if c.LatestTotalBytes < c.LatestBytes {

@@ -72,8 +72,11 @@ type ownerStats struct {
 	dropped int
 }
 
-// Manager owns every async handle of one storage root. It starts no goroutine: all work
-// happens in the callers' goroutines, so it needs no lifecycle beyond Close.
+// Manager owns every async handle of one storage root. It starts no goroutine of its own:
+// its work happens in the callers' goroutines, except for two time.AfterFunc callbacks that
+// run on their own goroutines, take the same locks and may write the folder: the delayed
+// index write (writeIndex) and the peer check (peerCheck, only while handles of another
+// live server are tracked). Close stops both, so it is the only lifecycle call.
 type Manager struct {
 	opts Options
 	cfg  Config
@@ -376,12 +379,15 @@ func (m *Manager) Register(reg Registration) error {
 		m.mu.Unlock()
 	}
 	m.ioMu.Unlock()
+	// Also after a failure: an index written meanwhile from rows read before the row was
+	// forgotten (flushIndex reads them before it takes ioMu) would list a handle that has no
+	// record. It returns nothing, so it cannot hide the error below.
+	m.writeIndex()
 	if err != nil {
 		// A look at the lineage may have seen the row live meanwhile.
 		m.lineageEnded(r)
 		return fmt.Errorf("save async record: %w", err)
 	}
-	m.writeIndex()
 	return nil
 }
 
@@ -433,9 +439,12 @@ func (m *Manager) MarkRunning(id string) {
 		return
 	}
 	m.mutateLocked(r, func(r *row) { r.state = StateRunning })
-	if r.rec != nil {
-		r.rec.State = StateRunning
+	if r.rec == nil {
+		// A live row keeps its record; with none there is nothing to write.
+		m.mu.Unlock()
+		return
 	}
+	r.rec.State = StateRunning
 	rec := *r.rec
 	m.mu.Unlock()
 	if m.beforeRunningWrite != nil {

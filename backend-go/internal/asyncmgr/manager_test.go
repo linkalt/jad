@@ -3,7 +3,9 @@ package asyncmgr
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -31,6 +33,17 @@ func TestConfigValidateRejectsBadBounds(t *testing.T) {
 		"unread below wait":                 func(c *Config) { c.UnreadMax = c.WaitMaxSignals - 1 },
 		"negative retention":                func(c *Config) { c.RetentionDays = -1 },
 		"negative waiting_conversation min": func(c *Config) { c.WaitingConversation.MinWaitMs = -1 },
+		// The sum of these two wrapped to a negative number and passed the budget check.
+		"budget sum wraps": func(c *Config) {
+			c.SummaryMaxBytes, c.StatusSummaryBytes, c.ResponseMaxBytes = math.MaxInt64, math.MaxInt64, math.MaxInt64
+		},
+		"max_wait_ms overflows a duration":     func(c *Config) { c.MaxWaitMs = MaxDurationMs + 1 },
+		"min_wait_ms overflows a duration":     func(c *Config) { c.MinWaitMs = MaxDurationMs + 1 },
+		"stop_wait_ms overflows a duration":    func(c *Config) { c.StopWaitMs = MaxDurationMs + 1 },
+		"peer_check_ms overflows a duration":   func(c *Config) { c.PeerCheckMs = MaxDurationMs + 1 },
+		"waiting_conversation min overflows":   func(c *Config) { c.WaitingConversation.MinWaitMs = MaxDurationMs + 1 },
+		"default_wait_ms past max_wait_ms":     func(c *Config) { c.DefaultWaitMs = c.MaxWaitMs + 1 },
+		"huge default_wait_ms and max_wait_ms": func(c *Config) { c.DefaultWaitMs, c.MaxWaitMs = math.MaxInt64, math.MaxInt64 },
 	}
 	for name, mutate := range cases {
 		cfg := DefaultConfig()
@@ -38,6 +51,22 @@ func TestConfigValidateRejectsBadBounds(t *testing.T) {
 		if cfg.Validate() == nil {
 			t.Errorf("%s: Validate() = nil, want an error", name)
 		}
+	}
+}
+
+// The exact limits stay valid: the largest duration field, and a response budget that holds
+// exactly one full entry.
+func TestConfigValidateAcceptsTheExactLimits(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.DefaultWaitMs, cfg.MaxWaitMs, cfg.MinWaitMs = MaxDurationMs, MaxDurationMs, MaxDurationMs
+	cfg.StopWaitMs, cfg.PeerCheckMs = MaxDurationMs, MaxDurationMs
+	cfg.WaitingConversation.MinWaitMs = MaxDurationMs
+	cfg.ResponseMaxBytes = cfg.SummaryMaxBytes + EntryOverheadBytes
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() = %v, want the exact limits accepted", err)
+	}
+	if got := time.Duration(MaxDurationMs) * time.Millisecond; got <= 0 {
+		t.Fatalf("MaxDurationMs converts to %v, want a positive duration", got)
 	}
 }
 
@@ -581,4 +610,46 @@ func TestCloseWaitsForACompleteThatIsStillWritingItsRecord(t *testing.T) {
 		t.Fatal("Close did not return after the write finished")
 	}
 	<-completed
+}
+
+// A live row always keeps its record; MarkRunning must not dereference a missing one.
+func TestMarkRunningToleratesARowWithoutARecord(t *testing.T) {
+	f := newFixture(t, nil)
+	if err := f.m.Register(Registration{ID: "q", Owner: "s1", Kind: "fake", Queued: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.m.mu.Lock()
+	f.m.rows["q"].rec = nil
+	f.m.mu.Unlock()
+	f.m.MarkRunning("q")
+	if _, state, _, ok := f.m.LiveInfo("s1", "q"); !ok || state != StateRunning {
+		t.Fatalf("LiveInfo = %v, %v, want running", state, ok)
+	}
+}
+
+// A Register whose record cannot be written leaves no row, and rewrites the index so that a
+// listing made from rows read while the row was there does not stay on disk.
+func TestRegisterRecordFailureRewritesTheIndex(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.IndexFlushMs = 0 })
+	f.start(t, "s1", "a")
+	if err := os.Remove(filepath.Join(f.dir, indexFile)); err != nil {
+		t.Fatal(err)
+	}
+	// A non-empty folder where the record belongs makes the record write fail.
+	if err := os.MkdirAll(filepath.Join(f.m.recordPath("bad"), "keep"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	err := f.m.Register(Registration{ID: "bad", Owner: "s1", Kind: "fake"})
+	if err == nil || !strings.Contains(err.Error(), "save async record") {
+		t.Fatalf("Register() = %v, want the record save error", err)
+	}
+	if _, ok := indexRowOf(t, f, "a"); !ok {
+		t.Fatal("index.json lost the registered handle a")
+	}
+	if _, ok := indexRowOf(t, f, "bad"); ok {
+		t.Fatal("index.json lists the handle whose Register failed")
+	}
+	if f.rowCount() != 1 {
+		t.Fatalf("rows = %d, want 1", f.rowCount())
+	}
 }

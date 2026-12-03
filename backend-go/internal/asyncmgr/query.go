@@ -70,7 +70,9 @@ func stateMatches(r *row, state string) bool {
 }
 
 // List returns one page. It works on the in-memory rows only (bounded by keep_finished
-// plus the live and unread handles) and opens no file.
+// plus the live and unread handles) and opens no file. The cursor is the changed time and
+// id of the last row of the page, so paging is best-effort while handles change: a row not
+// listed yet whose change moves it past the cursor is not on a later page.
 func (m *Manager) List(q ListQuery) (ListResult, error) {
 	m.endDeadForeign()
 	switch q.State {

@@ -240,7 +240,8 @@ type Result struct {
 	RefError string
 	// RefTranscript is the transcript of the work (a path), for a kind that has one.
 	RefTranscript string
-	// Detail is the full result text kept in the record, cut to status_summary_max_bytes.
+	// Detail is the full result text kept in the record, cut to the response budget
+	// (detailLimit: response_max_bytes less the envelope and one entry's fixed fields).
 	Detail string
 	// ResumedFrom and ConfigNote tell a resumed remote run apart from a fresh one.
 	ResumedFrom string

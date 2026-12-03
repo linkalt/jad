@@ -109,6 +109,11 @@ func (m *Manager) recover() error {
 // server restarts. It runs at the start of the calls that read or add handles (Counts and
 // the snapshots included) and in the background check (peerCheck), checks each such
 // server once, outside the locks, and costs nothing when no foreign handle is live.
+//
+// A call made by an API caller is not counted in peerChecks, so it can pass checkForeign's
+// closed check just before Close and end a handle after Close's drain; the writes of that
+// end are then skipped (ioClosed) and the next start ends the handle as lost again, to the
+// same result.
 func (m *Manager) endDeadForeign() {
 	m.checkForeign(false)
 }
@@ -299,8 +304,9 @@ func (m *Manager) adopt(rec Record) Record {
 }
 
 // foreignLive reports a non-terminal record that another, still running server wrote:
-// it is that server's to end, so it is neither lost nor counted... it stays tracked as
-// it was.
+// it is that server's to end, so it is not ended as lost here. It stays tracked as live
+// (it counts against the live caps) until that server records its end or is found dead
+// (checkForeign).
 func (m *Manager) foreignLive(rec Record) bool {
 	if rec.Server == nil || m.opts.ServerAlive == nil {
 		return false
