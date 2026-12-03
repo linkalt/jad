@@ -6,11 +6,12 @@
   - Ledger 1 (discovery): `7cdd12ee`, `13211484`, `d7d47f4e`, `a7ead176`, `d7a37dd7`, `0afc1b31`, `bb8ea1e2`, then `71f9705a` (the docs-only deliverable commit).
   - Ledger 2 (verification round 1): `af5402b2`, `27fa6964`, `78e3b480`, `b6b7410c` (config check, DECISIONS.md, this report).
   - Ledger 3 (verification round 2): `b90703ba`, `c466a7d2`, `9936b0f6`.
-  - Ledger 4 (verification round 3): `f2f99c44` (AF-4-1, AF-4-2), then the Step 17 commit, which is the commit that contains this text (AF-4-3, AF-4-4).
+  - Ledger 4 (verification round 3): `f2f99c44` (AF-4-1, AF-4-2), `5bca4a4f` (AF-4-3, AF-4-4).
+  - Ledger 5 (verification round 4): `6e242d6e` (AF-5-1), then the Step 19 commit, which is the commit that contains this text (the ledger 5 docs).
 - **Scope:** `internal/asyncmgr` plus the `internal/app` profile-message recovery path touched by AF-1-8 (Step 5b).
 - **Auditors:** sol and opus in the discovery round and verification rounds 1–2; sol only from verification round 3 (D35: opus was unavailable and is dropped; neon and deepseek were unavailable by the user's constraint for this task).
 - **User instruction:** audit, fix including low priority and non-blocking findings, commit, then commit the audit.
-- **Status:** the discovery round and verification rounds 1–3 are done, and every FIX of ledgers 1–4 is committed with Step 17. **Still pending: verification round 4 (sol, over `1e8b802c` to the Step 17 commit) and Step 8, the D6 performance comparison.** The report is not final until both finish.
+- **Status:** the discovery round and verification rounds 1–4 are done, and every FIX of ledgers 1–5 is committed (AF-5-1 in `6e242d6e`, its docs in the Step 19 commit). **Still pending: verification round 5 (the last allowed; sol, over `1e8b802c` to the Step 19 commit) and Step 8, the D6 performance comparison.** The report is not final until both finish.
 
 ## Audit rounds
 Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledger 1 is the discovery round, ledger N+1 is verification round N. Audit files are `tmp/AT-002/audit_r<k>_*.md`.
@@ -18,7 +19,8 @@ Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledge
 - **VERIFICATION_AUDIT round 1** (`audit_r2_*`, sol and opus): ledger 2, AF-2-1..8; decisions D21–D28 are in `tmp/AT-002/decider_plan_4.md`.
 - **VERIFICATION_AUDIT round 2** (`audit_r3_*`, sol and opus): ledger 3, AF-3-1..7 and two opus rejects; decisions D29–D36 are in `tmp/AT-002/decider_plan_5.md`, `decider_review_17.md` and `decider_review_19.md`.
 - **VERIFICATION_AUDIT round 3** (`audit_r4_*`, sol only): ledger 4, AF-4-1..4; decisions D37–D39 are in `tmp/AT-002/decider_plan_6.md`.
-- **VERIFICATION_AUDIT round 4:** pending, after the Step 17 commit.
+- **VERIFICATION_AUDIT round 4** (`audit_r5_*`, sol only; the primary provider failed and the fallback `openai/terra@xhigh` ran; opus dropped, D35): ledger 5, AF-5-1; decisions D40–D41 are in `tmp/AT-002/decider_review_22.md` and `decider_review_23.md`.
+- **VERIFICATION_AUDIT round 5:** pending (the last allowed), after the Step 19 commit.
 - **Step 8 (D6 performance comparison):** pending, after the verification rounds pass.
 
 ## Findings and disposition (AF ledger)
@@ -101,8 +103,8 @@ Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledge
 |---|---|---|---|
 | AF-4-1 | A stale take-over observation restored an old foreign owner: check X judged A and read B's live record while a newer check had moved the cache to C, and `retakenForeign` moved the cache back to B whenever an entry existed, so a later check judging B passed the D29 guard and ended C's live handle as lost | FIX (D37): the cache and `r.rec` move only while the cached server still equals the judged one; the D22 verdict is unchanged | `f2f99c44` |
 | AF-4-2 | Register's own dead-peer check left a stale `m.foreign[id]` that attached to the new local handle, so Stop refused it with ErrForeignHandle and a check could end it as lost (no race needed) | FIX (D38, supersedes D34): `forgetLocked` also deletes the cache entry and updates `foreignN` | `f2f99c44` |
-| AF-4-3 | The report's front matter and "Audit rounds" still said verification round 2 was pending and listed fixes only through Step 12, against its own Round 3 ledger | FIX (D39): header, status, rounds and the SHA lists agree with the ledgers; ledger and verification rounds are named separately; placeholder "this commit" SHAs in ledgers 2–3 replaced by the real ones | the Step 17 commit (this one) |
-| AF-4-4 | The D30 tests did not cover a record another server ended again that also has a same-pass read flip parked in `skipped` (the code was right, the arm untested) | FIX (test only): `TestAnEvictionOfAFlippedRowLeavesTheRecordAnotherServerEndedAgain` | the Step 17 commit (this one) |
+| AF-4-3 | The report's front matter and "Audit rounds" still said verification round 2 was pending and listed fixes only through Step 12, against its own Round 3 ledger | FIX (D39): header, status, rounds and the SHA lists agree with the ledgers; ledger and verification rounds are named separately; placeholder "this commit" SHAs in ledgers 2–3 replaced by the real ones | `5bca4a4f` |
+| AF-4-4 | The D30 tests did not cover a record another server ended again that also has a same-pass read flip parked in `skipped` (the code was right, the arm untested) | FIX (test only): `TestAnEvictionOfAFlippedRowLeavesTheRecordAnotherServerEndedAgain` | `5bca4a4f` |
 
 ### Decisions of round 4
 - **D37:** a take-over observation moves the foreign cache only from the server it judged; no generation token. With D29 every mutation point is gated on cached == judged.
@@ -113,8 +115,27 @@ Ledger "Round N" below holds the findings (AF-N-*) of the audit before it: ledge
 - AF-4-1 and AF-4-2 each have a regression test in `foreign_cache_test.go` that failed before the fix.
 - AF-4-4: the new test expires an unread signal and evicts the same row in one prune; before the prune the record is re-ended on disk (later end, still unread). It asserts the file is byte-identical, no rewrite, nothing retired. Mutation checks: writing the parked flip when the guard skips the record, and disabling the guard, both fail it.
 
+## Round 5 ledger (VERIFICATION_AUDIT round 4, sol only)
+| AF | Finding | Disposition | FIX SHA |
+|---|---|---|---|
+| AF-5-1 | A stale index generation vs id reuse: after a handle was forgotten and its id reused (Register), the index file could still hold the old row, and recover's compact branch or identity-less adoption could trust it for the new handle | FIX (D40 a+b) | `6e242d6e` |
+
+### Decisions of round 5
+- **D40 (a):** `forgetLocked` records the id in an `unindexed` set; `indexBody` snapshots it under the same `mu` hold as the rows, and clears it per snapshot only after a successful write (a closed manager or a failed write clears nothing). Register checks the set under ioMu+mu; if the id is there it drops both locks, runs `settleIndexFor` (indexMu, drain, unlock, dirty re-check), retakes ioMu then mu and loops. A closed manager reports false so ErrClosed still wins. Lock order is unchanged and no I/O runs under `mu`; an id never forgotten costs one map lookup.
+- **D40 (b):** on the index-ok, non-compact path recover checks identity (owner, kind, `StartedAt.Equal`) and adopts the record whole; `rec.ID` is already enforced by `readRecord`. The compact branch is unchanged (D8).
+- **D40a-note (deviations):** the refusal error is a plain `fmt.Errorf` without `%w` (the index write error is only logged, so there is no sentinel). `unindexed` grows only while index writes keep failing, bounded by churn.
+- **D41:** this report carries the Round 5 ledger and the residuals below.
+
+### Residuals of round 5 (DEFER, under D11 and D25)
+- Cross-process id reuse in a shared folder (D11 class): no cross-process lock by design.
+- A crash between a failed index write and a later Register leaves the stale row (D25 class; process-crash rebuild/adopt covers the rest).
+- The compact branch trusts name presence (D8); inside one manager this is safe because of D40a.
+
+### Test notes (round 5)
+- AF-5-1 has regression tests that failed before the fix (7 FAIL lines); four mutation checks were CAUGHT; race tests are green; benchmarks are unchanged.
+
 ### Pending
-- Verification round 4 (sol) over `1e8b802c` to the Step 17 commit, and Step 8 (D6 performance comparison). The Performance section below stays empty until Step 8.
+- Verification round 5 (the last allowed; sol) over `1e8b802c` to the Step 19 commit, and Step 8 (D6 performance comparison). The Performance section below stays empty until Step 8.
 
 ## Known limits
 - **Cross-process takeover (D11):** after AF-1-4 (D10) a peer re-reads the record and judges liveness on the record's server. The window between that read and the write that follows is not closed: the package takes no cross-process lock by design, and the same-instant duplicate-delivery trade-off is already accepted. This is a known limit (DEFER).
